@@ -93,3 +93,16 @@ func validateTopupAmount(amount domain.Money) error {
 	}
 	return nil
 }
+
+// GetTopup membaca status top-up milik pemilik access token — dipakai halaman hasil top-up
+// (polling sampai status bukan pending). Top-up orang lain = tidak ada (ErrTopupNotFound).
+func (s *Service) GetTopup(ctx context.Context, userID, topupID uuid.UUID) (TopupResult, error) {
+	t, err := s.topups.GetForUser(ctx, topupID, userID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return TopupResult{}, fmt.Errorf("%w: id=%s", ErrTopupNotFound, topupID)
+	}
+	if err != nil {
+		return TopupResult{}, err
+	}
+	return TopupResult{Topup: t, ExpiresAt: t.CreatedAt.Add(TopupExpiry)}, nil
+}

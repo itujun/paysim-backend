@@ -4,10 +4,12 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap/zapcore"
@@ -180,5 +182,68 @@ func TestMidtransWebhook_OverflowIs200WithError(t *testing.T) {
 	}
 	if got := app.topupStatus(t, tp); got != domain.TopupPending {
 		t.Errorf("status = %s; want tetap pending (rollback)", got)
+	}
+}
+
+func getTopup(t *testing.T, h http.Handler, token, id string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/wallet/topups/"+id, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}
+
+// Alur halaman hasil: pending → (webhook settlement) → success dengan settled_at.
+func TestGetTopupHandler_PollingFlow(t *testing.T) {
+	app := newTestApp(t)
+	_, _, tok := app.seedFunded(t, "budi@mail.com", 0)
+	created := decodeData(t, postTopup(t, app.router, tok, `{"amount":"50000"}`))
+	id := created["topup_id"].(string)
+
+	w := getTopup(t, app.router, tok, id)
+	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("status=%d cache=%q body=%s", w.Code, w.Header().Get("Cache-Control"), w.Body)
+	}
+	d := decodeData(t, w)
+	want := map[string]any{"topup_id": id, "amount": "50000.00", "status": "pending", "settled_at": nil,
+		"currency": "IDR", "expires_at": created["expires_at"]}
+	for k, v := range want {
+		if d[k] != v {
+			t.Errorf("data[%s] = %#v; want %#v", k, d[k], v)
+		}
+	}
+	if len(d) != len(want) {
+		t.Errorf("field = %v; snap_token/redirect_url tidak boleh ikut", d)
+	}
+
+	if r := postWebhook(t, app.router, midtransNotification(created["order_id"].(string), "settlement", "50000.00", testServerKey)); r.Code != http.StatusOK {
+		t.Fatalf("webhook: %d %s", r.Code, r.Body)
+	}
+	d = decodeData(t, getTopup(t, app.router, tok, id))
+	settled, err := time.Parse(time.RFC3339Nano, fmt.Sprint(d["settled_at"]))
+	if d["status"] != "success" || err != nil || settled.Location() != time.UTC {
+		t.Errorf("setelah settlement: status=%v settled_at=%v; want success + RFC3339 UTC", d["status"], d["settled_at"])
+	}
+}
+
+// Top-up milik orang lain = 404 dengan body identik byte demi byte dengan ID yang tidak ada.
+func TestGetTopupHandler_AntiIDOR(t *testing.T) {
+	app := newTestApp(t)
+	_, _, budiTok := app.seedFunded(t, "budi@mail.com", 0)
+	_, _, aniTok := app.seedFunded(t, "ani@mail.com", 0)
+	budiTopup := decodeData(t, postTopup(t, app.router, budiTok, `{"amount":"50000"}`))["topup_id"].(string)
+
+	foreign := getTopup(t, app.router, aniTok, budiTopup)
+	missing := getTopup(t, app.router, aniTok, uuid.Must(uuid.NewV7()).String())
+	if foreign.Code != http.StatusNotFound || errorCode(t, foreign) != response.CodeTopupNotFound {
+		t.Fatalf("milik orang lain: status=%d code=%s; want 404 TOPUP_NOT_FOUND", foreign.Code, errorCode(t, foreign))
+	}
+	if foreign.Body.String() != missing.Body.String() || foreign.Code != missing.Code {
+		t.Errorf("respons bisa dibedakan:\nmilik orang lain: %d %s\ntidak ada:        %d %s", foreign.Code, foreign.Body, missing.Code, missing.Body)
+	}
+
+	if w := getTopup(t, app.router, aniTok, "bukan-uuid"); w.Code != http.StatusBadRequest || errorCode(t, w) != response.CodeValidation {
+		t.Errorf("id bukan UUID: status=%d code=%s; want 400 VALIDATION_ERROR", w.Code, errorCode(t, w))
 	}
 }

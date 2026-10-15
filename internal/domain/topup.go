@@ -107,6 +107,9 @@ type TopupRepository interface {
 	AttachPayment(ctx context.Context, id uuid.UUID, p GatewayPayment) error
 	// MarkFailed: pending → failed. ErrNotFound jika ID tidak ada atau status sudah bukan pending.
 	MarkFailed(ctx context.Context, id uuid.UUID) error
+	// GetForUser membaca top-up milik userID. ErrNotFound jika ID tidak ada ATAU milik user
+	// lain — kepemilikan difilter di query, tidak dibedakan (anti-IDOR).
+	GetForUser(ctx context.Context, id, userID uuid.UUID) (Topup, error)
 }
 
 // ErrGatewayUnavailable: payment gateway gagal (timeout, 5xx, request/key ditolak). Bukan

@@ -79,6 +79,7 @@ func NewRouter(d RouterDeps) *gin.Engine {
 		walletGroup.GET("/balance", d.Wallet.Balance)
 		walletGroup.POST("/transfer", d.Wallet.Transfer)
 		walletGroup.POST("/topup", d.Wallet.Topup)
+		walletGroup.GET("/topups/:id", d.Wallet.GetTopup)
 	}
 
 	return r

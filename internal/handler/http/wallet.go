@@ -20,6 +20,7 @@ type WalletService interface {
 	GetBalance(ctx context.Context, userID uuid.UUID) (domain.Wallet, error)
 	Transfer(ctx context.Context, in wallet.TransferInput) (wallet.TransferResult, error)
 	CreateTopup(ctx context.Context, in wallet.TopupInput) (wallet.TopupResult, error)
+	GetTopup(ctx context.Context, userID, topupID uuid.UUID) (wallet.TopupResult, error)
 }
 
 type WalletHandler struct {
@@ -171,11 +172,59 @@ func (h *WalletHandler) Topup(c *gin.Context) {
 	})
 }
 
+// topupStatusResponse sengaja tanpa snap_token/redirect_url: endpoint ini untuk memantau status,
+// bukan untuk mengambil ulang kredensial sesi pembayaran.
+type topupStatusResponse struct {
+	TopupID   uuid.UUID          `json:"topup_id"`
+	Amount    domain.Money       `json:"amount"`
+	Status    domain.TopupStatus `json:"status"`
+	ExpiresAt time.Time          `json:"expires_at"`
+	SettledAt *time.Time         `json:"settled_at"` // null sampai success
+	Currency  string             `json:"currency"`
+}
+
+// GetTopup godoc: GET /api/wallet/topups/:id — status top-up milik pemilik access token.
+// Frontend mem-polling endpoint ini di halaman hasil sampai status bukan pending.
+func (h *WalletHandler) GetTopup(c *gin.Context) {
+	p, ok := middleware.PrincipalFrom(c)
+	if !ok {
+		_ = c.Error(errors.New("WalletHandler.GetTopup dipasang tanpa middleware.Auth"))
+		response.InternalError(c)
+		return
+	}
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, response.CodeValidation, "id: harus UUID")
+		return
+	}
+	res, err := h.svc.GetTopup(c.Request.Context(), p.UserID, id)
+	if err != nil {
+		writeWalletError(c, err)
+		return
+	}
+	t := res.Topup
+	var settled *time.Time
+	if t.SettledAt != nil {
+		settled = new(t.SettledAt.UTC())
+	}
+	c.Header("Cache-Control", "no-store")
+	response.Data(c, http.StatusOK, topupStatusResponse{
+		TopupID:   t.ID,
+		Amount:    t.Amount,
+		Status:    t.Status,
+		ExpiresAt: res.ExpiresAt.UTC(),
+		SettledAt: settled,
+		Currency:  currencyIDR,
+	})
+}
+
 // writeWalletError memetakan error usecase wallet ke HTTP. wallet.ErrWalletMissing & error tak
 // dikenal → 500 (dicatat ERROR lewat c.Error), detail tidak dibocorkan ke client.
 func writeWalletError(c *gin.Context, err error) {
 	switch {
 	case writeValidationError(c, err):
+	case errors.Is(err, wallet.ErrTopupNotFound):
+		response.Error(c, http.StatusNotFound, response.CodeTopupNotFound, "Top-up tidak ditemukan")
 	case errors.Is(err, wallet.ErrRecipientNotFound):
 		response.Error(c, http.StatusNotFound, response.CodeRecipientNotFound, "Wallet tujuan tidak ditemukan")
 	case errors.Is(err, wallet.ErrSelfTransfer):

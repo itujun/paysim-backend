@@ -42,6 +42,7 @@ var routePolicy = map[string]access{
 	"GET /api/wallet/balance":          {roles: []domain.Role{domain.RoleUser}},
 	"POST /api/wallet/transfer":        {roles: []domain.Role{domain.RoleUser}},
 	"POST /api/wallet/topup":           {roles: []domain.Role{domain.RoleUser}},
+	"GET /api/wallet/topups/:id":       {roles: []domain.Role{domain.RoleUser}},
 }
 
 func registeredRoutes(t *testing.T, h http.Handler) []string {

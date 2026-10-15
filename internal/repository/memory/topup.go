@@ -62,6 +62,19 @@ func (r TopupRepository) MarkFailed(ctx context.Context, id uuid.UUID) error {
 	return r.updatePending(ctx, id, func(t *domain.Topup) { t.Status = domain.TopupFailed })
 }
 
+func (r TopupRepository) GetForUser(ctx context.Context, id, userID uuid.UUID) (domain.Topup, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Topup{}, err
+	}
+	r.l.mu.Lock()
+	defer r.l.mu.Unlock()
+	t, ok := r.l.topups[id]
+	if !ok || r.l.wallets[t.WalletID].UserID != userID {
+		return domain.Topup{}, fmt.Errorf("memory: topup %s: %w", id, domain.ErrNotFound)
+	}
+	return t, nil
+}
+
 // updatePending setara UPDATE ... WHERE id = $1 AND status = 'pending' (0 baris → ErrNotFound).
 func (r TopupRepository) updatePending(ctx context.Context, id uuid.UUID, fn func(*domain.Topup)) error {
 	if err := ctx.Err(); err != nil {

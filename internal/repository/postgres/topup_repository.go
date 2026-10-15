@@ -59,6 +59,14 @@ func (r TopupRepository) MarkFailed(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
+func (r TopupRepository) GetForUser(ctx context.Context, id, userID uuid.UUID) (domain.Topup, error) {
+	row, err := r.q.GetTopupForUser(ctx, sqlcgen.GetTopupForUserParams{ID: id, UserID: userID})
+	if err != nil {
+		return domain.Topup{}, fmt.Errorf("postgres: get topup %s: %w", id, notFound(err))
+	}
+	return toDomainTopup(row)
+}
+
 // topupTxRepo sengaja tidak diekspor: hanya dibuat TxManager dengan q yang terikat ke tx,
 // sehingga lock baris top-up tidak bisa diambil di luar transaksi.
 type topupTxRepo struct {

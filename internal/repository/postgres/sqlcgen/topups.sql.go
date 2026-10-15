@@ -62,6 +62,38 @@ func (q *Queries) CreateTopup(ctx context.Context, arg CreateTopupParams) error 
 	return err
 }
 
+const getTopupForUser = `-- name: GetTopupForUser :one
+SELECT t.id, t.wallet_id, t.order_id, t.amount, t.status, t.snap_token, t.redirect_url, t.created_at, t.updated_at, t.settled_at
+FROM topups t
+JOIN wallets w ON w.id = t.wallet_id
+WHERE t.id = $1 AND w.user_id = $2
+`
+
+type GetTopupForUserParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+// Anti-IDOR: kepemilikan difilter di WHERE (bukan dicek setelah baca), sehingga top-up milik
+// orang lain dan ID yang tidak ada sama-sama 0 baris → respons identik.
+func (q *Queries) GetTopupForUser(ctx context.Context, arg GetTopupForUserParams) (Topup, error) {
+	row := q.db.QueryRow(ctx, getTopupForUser, arg.ID, arg.UserID)
+	var i Topup
+	err := row.Scan(
+		&i.ID,
+		&i.WalletID,
+		&i.OrderID,
+		&i.Amount,
+		&i.Status,
+		&i.SnapToken,
+		&i.RedirectUrl,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SettledAt,
+	)
+	return i, err
+}
+
 const lockTopupByOrderID = `-- name: LockTopupByOrderID :one
 SELECT id, wallet_id, order_id, amount, status, snap_token, redirect_url, created_at, updated_at, settled_at FROM topups WHERE order_id = $1 FOR UPDATE
 `

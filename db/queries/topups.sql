@@ -21,3 +21,11 @@ SELECT * FROM topups WHERE order_id = $1 FOR UPDATE;
 
 -- name: UpdateTopupStatus :execrows
 UPDATE topups SET status = $2, settled_at = $3, updated_at = $4 WHERE id = $1;
+
+-- Anti-IDOR: kepemilikan difilter di WHERE (bukan dicek setelah baca), sehingga top-up milik
+-- orang lain dan ID yang tidak ada sama-sama 0 baris → respons identik.
+-- name: GetTopupForUser :one
+SELECT t.*
+FROM topups t
+JOIN wallets w ON w.id = t.wallet_id
+WHERE t.id = $1 AND w.user_id = $2;

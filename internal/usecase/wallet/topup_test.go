@@ -260,3 +260,31 @@ func newTopupEnvWith(l *memory.Ledger, topups domain.TopupRepository) *topupEnv 
 		Wallets: l, Tx: l, Topups: topups, Gateway: g, Now: func() time.Time { return fixedNow },
 	})}
 }
+
+func TestGetTopup(t *testing.T) {
+	e := newTopupEnv()
+	owner := e.seed()
+	res, err := e.svc.CreateTopup(context.Background(), TopupInput{UserID: owner.UserID, Amount: 50_000_00})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := e.svc.GetTopup(context.Background(), owner.UserID, res.Topup.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Topup.ID != res.Topup.ID || got.Topup.Status != domain.TopupPending || !got.ExpiresAt.Equal(fixedNow.Add(TopupExpiry)) {
+		t.Errorf("GetTopup = %+v", got)
+	}
+
+	// Milik orang lain dan ID yang tidak ada: error yang sama (anti-IDOR).
+	other := e.seed()
+	for name, tc := range map[string]struct{ user, id uuid.UUID }{
+		"milik user lain": {other.UserID, res.Topup.ID},
+		"tidak ada":       {owner.UserID, uuid.Must(uuid.NewV7())},
+	} {
+		if _, err := e.svc.GetTopup(context.Background(), tc.user, tc.id); !errors.Is(err, ErrTopupNotFound) {
+			t.Errorf("%s: err = %v; want ErrTopupNotFound", name, err)
+		}
+	}
+}
