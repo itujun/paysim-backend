@@ -16,6 +16,10 @@ const (
 	CodeConflict         = "CONFLICT"
 	CodeMethodNotAllowed = "METHOD_NOT_ALLOWED"
 	CodeInternal         = "INTERNAL_ERROR"
+
+	// 409 = konflik state; jenis konfliknya dibedakan lewat code.
+	// TODO(T4.2): rate limit /auth/register & /auth/login — 409 ini membuka celah enumerasi email.
+	CodeEmailAlreadyExists = "EMAIL_ALREADY_EXISTS"
 )
 
 type ErrorBody struct {

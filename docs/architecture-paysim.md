@@ -153,9 +153,11 @@ Satu bentuk response error yang konsisten di semua endpoint:
 | Token tidak valid/kadaluwarsa | 401 |
 | Role tidak diizinkan (RBAC) | 403 |
 | Resource tidak ditemukan | 404 |
-| Idempotency-Key sedang diproses request lain | 409 |
+| Konflik state: duplikat resource (`EMAIL_ALREADY_EXISTS`) atau Idempotency-Key sedang diproses (`IDEMPOTENCY_IN_PROGRESS`) — dibedakan lewat `error.code` | 409 |
 | Pelanggaran aturan bisnis (mis. saldo kurang) | 422 |
 | Kesalahan tak terduga | 500 |
+
+> 409 `EMAIL_ALREADY_EXISTS` membuka celah enumerasi email (status apa pun yang berbeda akan begitu). Mitigasinya rate limit di `/auth/register` & `/auth/login` — T4.2.
 
 ## 8. Konfigurasi & Secrets
 

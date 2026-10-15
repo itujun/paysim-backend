@@ -20,6 +20,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # Gagal jika kode di sqlcgen/ basi atau belum di-commit (termasuk file baru),
+      # karena sqlc diff membandingkan hasil generate dengan isi repo.
+      - name: Verify sqlc generated code
+        run: go tool sqlc diff
       - uses: golangci/golangci-lint-action@v8
         with:
           version: latest

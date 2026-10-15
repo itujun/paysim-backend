@@ -3,8 +3,9 @@ export
 
 MIGRATIONS := db/migrations
 GOLANGCI_LINT ?= golangci-lint
+SQLC ?= go tool sqlc
 
-.PHONY: help infra-up infra-down run test lint build docker-build migrate-up migrate-down migrate-new
+.PHONY: help infra-up infra-down run test lint build docker-build migrate-up migrate-down migrate-new sqlc
 
 help: ## Tampilkan daftar perintah
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -38,3 +39,6 @@ migrate-down: ## Rollback 1 migrasi terakhir
 
 migrate-new: ## Buat migrasi baru: make migrate-new name=create_xxx
 	migrate create -ext sql -dir $(MIGRATIONS) -seq -digits 6 $(name)
+
+sqlc: ## Generate kode Go dari db/queries/*.sql
+	$(SQLC) generate

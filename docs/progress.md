@@ -2,7 +2,7 @@
 
 *Jembatan antar sesi. Baca di awal sesi, perbarui di commit yang sama dengan task yang diselesaikan. Ringkas: posisi, keputusan + alasan, isu terbuka. Detail perubahan ada di `git log --grep "T<id>"`.*
 
-**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 0 backend selesai → berikutnya Fase 1 (T1.1)
+**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — T1.1 selesai → berikutnya T1.2 (register)
 
 ## Status Task
 
@@ -24,7 +24,17 @@
 
 ### Fase 1 — Auth + Wallet Inti
 
-Belum dimulai. Mulai dari T1.1 (domain `User` + `Merchant`).
+| ID | Task | Status | Commit |
+|---|---|---|---|
+| T1.1 | Domain `User` + `Merchant` (+ `RefreshToken`, `Money`), migrasi `000004`, sqlc | ✅ | — |
+| T1.2 | Register user & merchant (Argon2id) | ⏳ | — |
+| T1.3 | Login (access + refresh token) | ⏳ | — |
+| T1.4 | Refresh token rotation | ⏳ | — |
+| T1.5 | Middleware JWT + RBAC | ⏳ | — |
+| T1.6 | Logout | ⏳ | — |
+| T1.7 | Unit test alur auth | ⏳ | — |
+
+**Rencana auth yang disepakati:** access token JWT HS256 15 menit (`sub`, `role`, `iss`, `aud`, `jti`); refresh token opaque 32 byte acak, disimpan sebagai SHA-256, TTL 7 hari, rotasi dalam satu tx `FOR UPDATE`, reuse token ter-revoke → revoke seluruh family. Password Argon2id (m=19MiB, t=2, p=1, format PHC); API key merchant SHA-256 (perlu lookup via index UNIQUE). Register user/merchant atomik (users + wallets / users + merchants) di repository. Email duplikat → `409 EMAIL_ALREADY_EXISTS` (409 = konflik state, dibedakan lewat `error.code`). Belum diputuskan: transport refresh token (cookie httpOnly vs body) — perlu sebelum T1.3.
 
 ## Keputusan & Penyimpangan dari Dokumen
 
@@ -38,11 +48,16 @@ Belum dimulai. Mulai dari T1.1 (domain `User` + `Merchant`).
 | zap `DisableStacktrace = true` | Stack trace otomatis di log 4xx hanya noise; panic tetap pakai `zap.Stack` di `middleware.Recovery` |
 | `container_name: paysim-<service>` | Mudah untuk `docker exec`/`logs`. Konsekuensi: `--scale` tidak bisa dipakai (tidak dibutuhkan) |
 | Volume PG18 di `/var/lib/postgresql` (bukan `.../data`) | Layout image postgres:18 yang baru |
+| `domain` boleh impor `github.com/google/uuid` (pengecualian aturan CLAUDE.md) | Value type murni tanpa I/O; alternatif ID `string` kehilangan type-safety |
+| Uang di domain = `domain.Money` (`int64` sen), bukan library desimal | Aritmetika eksak tanpa dependency; bagian bulat dibatasi 16 digit agar muat int64 (NUMERIC(19,2) aslinya 17 digit — tidak realistis untuk saldo) |
+| `refresh_tokens.family_id` (tambahan dari database-design awal, dokumen sudah diperbarui) | Deteksi reuse refresh token: token lama dipakai ulang → seluruh sesi (family) dicabut |
+| Kode sqlc di `internal/repository/postgres/sqlcgen` (di-commit), schema dibaca langsung dari `db/migrations` | Satu sumber kebenaran skema. Override nullable → pointer (`*uuid.UUID`, `*time.Time`); `NUMERIC` tidak di-override, dikonversi via `toMoney`/`fromMoney` (pgx mengembalikan 0 dengan `Exp=0`, jadi wajib normalisasi skala) |
+| sqlc dipin sebagai `tool` di `go.mod` (`go tool sqlc`, v1.31.1); CI menjalankan `go tool sqlc diff` | Versi identik lokal/CI tanpa install global. `sqlc diff` (bukan `git diff`) juga menangkap file generate baru yang lupa di-commit. Konsekuensi: +~30 dep indirect di go.mod, 4 dep indirect aplikasi ikut naik minor/patch |
 | Helper error di `internal/handler/http/response` | Format `{ "error": { code, message } }` dipakai handler & middleware dari satu tempat |
 
 ## Isu Terbuka
 
-- [ ] `sqlc.yaml` belum ada — buat di T1.1 bersama query pertama di `db/queries/`
+- [ ] Rate limit `/auth/register` & `/auth/login` (T4.2) — 409 `EMAIL_ALREADY_EXISTS` membuka celah enumerasi email
 - [ ] Repo frontend butuh CI (lint → typecheck → build) dan README sendiri
 - [ ] Log internal go-redis masih lewat `log` bawaan Go, belum zap (Fase 4 / T4.4)
 - [ ] Samakan versi Go antara `CLAUDE.md` (1.27.x) dan proyek (1.26.5)

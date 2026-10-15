@@ -42,6 +42,7 @@ erDiagram
     REFRESH_TOKENS {
         uuid id PK
         uuid user_id FK
+        uuid family_id
         text token_hash UK
         timestamptz expires_at
     }
@@ -187,6 +188,7 @@ erDiagram
 |---|---|---|
 | id | UUID PK | |
 | user_id | UUID NOT NULL FK → users | |
+| family_id | UUID NOT NULL | satu family = satu sesi login; token hasil rotasi mewarisi family_id. Dipakai untuk deteksi reuse (revoke seluruh family) |
 | token_hash | TEXT UNIQUE NOT NULL | hash, bukan plaintext |
 | expires_at | TIMESTAMPTZ NOT NULL | |
 | revoked | BOOLEAN NOT NULL DEFAULT false | |
@@ -226,12 +228,14 @@ CREATE TABLE merchants (
 CREATE TABLE refresh_tokens (
     id UUID PRIMARY KEY DEFAULT uuidv7(),
     user_id UUID NOT NULL REFERENCES users(id),
+    family_id UUID NOT NULL,
     token_hash TEXT NOT NULL UNIQUE,
     expires_at TIMESTAMPTZ NOT NULL,
     revoked BOOLEAN NOT NULL DEFAULT false,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_refresh_tokens_user_id ON refresh_tokens(user_id);
+CREATE INDEX idx_refresh_tokens_family_id ON refresh_tokens(family_id);
 
 CREATE TABLE payment_requests (
     id UUID PRIMARY KEY DEFAULT uuidv7(),

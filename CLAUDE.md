@@ -23,7 +23,7 @@ Satu binary menjalankan HTTP API server dan goroutine worker pool secara bersama
 
 Arah dependency selalu ke dalam: `handler/http` -> `usecase` -> `domain` <- `repository (postgres/redis)`.
 
-- `internal/domain/`: Hanya berisi struct entitas dan interface repository. DILARANG mengimpor package luar, library HTTP/Gin, atau sqlc.
+- `internal/domain/`: Hanya berisi struct entitas dan interface repository. DILARANG mengimpor package luar, library HTTP/Gin, atau sqlc — satu-satunya pengecualian `github.com/google/uuid`. Uang memakai `domain.Money` (int64 sen), konversi ke `NUMERIC` di repository.
 - `internal/usecase/`: Berisi logika bisnis (`auth/`, `wallet/`, `payment/`, `refund/`, `webhook/`). Hanya bergantung pada interface di `domain`.
 - `internal/repository/postgres/`: Implementasi interface domain menggunakan kode hasil generate `sqlc` (`db/queries/*.sql`). DILARANG menggunakan ORM (GORM).
 - `internal/worker/`: Goroutine pool pengiriman webhook, retry scanner, dan invoice-expiry scanner. Wajib terikat pada `context` utama untuk graceful shutdown.
@@ -42,7 +42,7 @@ Arah dependency selalu ke dalam: `handler/http` -> `usecase` -> `domain` <- `rep
 
 - Semua error HTTP wajib menggunakan format JSON tunggal:
   `{ "error": { "code": "KODE_ERROR", "message": "Pesan deskriptif" } }`
-- Kode status: `400` (input tidak valid), `401` (token salah/kedaluwarsa), `403` (RBAC), `404` (tidak ditemukan), `409` (Idempotency-Key sedang diproses), `422` (aturan bisnis gagal, mis. `INSUFFICIENT_BALANCE`), `500` (internal error).
+- Kode status: `400` (input tidak valid), `401` (token salah/kedaluwarsa), `403` (RBAC), `404` (tidak ditemukan), `409` (konflik state: duplikat resource atau Idempotency-Key sedang diproses — dibedakan lewat `error.code`, mis. `EMAIL_ALREADY_EXISTS` vs `IDEMPOTENCY_IN_PROGRESS`), `422` (aturan bisnis gagal, mis. `INSUFFICIENT_BALANCE`), `500` (internal error).
 - Seluruh environment variable dimuat & divalidasi saat startup di `internal/config` (fail fast). Jangan pernah membaca `os.Getenv` di luar `internal/config` dan jangan pernah commit file `.env`.
 
 ## Aturan Efisiensi Token (Instruksi Respons Claude)
