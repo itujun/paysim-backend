@@ -17,7 +17,6 @@ var (
 	// ErrInvalidCredentials sengaja satu error untuk "email tidak ada" & "password salah"
 	// agar response tidak membocorkan email mana yang terdaftar.
 	ErrInvalidCredentials = errors.New("auth: email atau password salah")
-	ErrAccountInactive    = errors.New("auth: akun dinonaktifkan")
 )
 
 type LoginInput struct {
@@ -25,7 +24,8 @@ type LoginInput struct {
 	Password string
 }
 
-type LoginResult struct {
+// Session adalah hasil login/refresh: pasangan access token + refresh token.
+type Session struct {
 	User             *domain.User
 	AccessToken      string
 	AccessExpiresAt  time.Time
@@ -35,7 +35,7 @@ type LoginResult struct {
 
 // Login memverifikasi kredensial lalu menerbitkan access token (JWT) + refresh token
 // yang memulai sesi (family) baru.
-func (s *Service) Login(ctx context.Context, in LoginInput) (*LoginResult, error) {
+func (s *Service) Login(ctx context.Context, in LoginInput) (*Session, error) {
 	if in.Email == "" || in.Password == "" {
 		return nil, invalid("credentials", "email dan password wajib diisi")
 	}
@@ -67,37 +67,37 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*LoginResult, error
 	// Status aktif dicek SETELAH password benar: orang tanpa password tidak bisa
 	// mengetahui akun mana yang dinonaktifkan.
 	if !u.IsActive {
-		return nil, ErrAccountInactive
+		return nil, domain.ErrAccountInactive
 	}
 
-	return s.issueSession(ctx, u, uuid.Must(uuid.NewV7()))
-}
-
-// issueSession menerbitkan pasangan token untuk family tertentu. Login memakai family baru;
-// rotasi refresh token (T1.4) memakai family lama.
-func (s *Service) issueSession(ctx context.Context, u *domain.User, familyID uuid.UUID) (*LoginResult, error) {
-	access, accessExp, err := s.tokens.Issue(u.ID, string(u.Role))
-	if err != nil {
-		return nil, fmt.Errorf("auth: issue access token: %w", err)
-	}
-
+	// Login = sesi (family) baru dengan umur absolut RefreshTTL sejak sekarang.
 	refresh := randtoken.New(refreshTokenPrefix)
 	rt := &domain.RefreshToken{
 		UserID:    u.ID,
-		FamilyID:  familyID,
+		FamilyID:  uuid.Must(uuid.NewV7()),
 		TokenHash: randtoken.Hash(refresh),
 		ExpiresAt: s.now().Add(s.cfg.RefreshTTL),
 	}
 	if err := s.refreshTokens.Create(ctx, rt); err != nil {
 		return nil, err
 	}
+	return s.newSession(u, refresh, rt.ExpiresAt)
+}
 
-	return &LoginResult{
+// newSession menerbitkan access token dan merangkai Session. Dipakai bersama oleh Login
+// dan Refresh; penyimpanan refresh token sengaja di luar karena caranya berbeda
+// (Login: Create biasa, Refresh: di dalam transaksi Rotate).
+func (s *Service) newSession(u *domain.User, refresh string, refreshExp time.Time) (*Session, error) {
+	access, accessExp, err := s.tokens.Issue(u.ID, string(u.Role))
+	if err != nil {
+		return nil, fmt.Errorf("auth: issue access token: %w", err)
+	}
+	return &Session{
 		User:             u,
 		AccessToken:      access,
 		AccessExpiresAt:  accessExp,
 		RefreshToken:     refresh,
-		RefreshExpiresAt: rt.ExpiresAt,
+		RefreshExpiresAt: refreshExp,
 	}, nil
 }
 

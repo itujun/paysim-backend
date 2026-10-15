@@ -29,7 +29,8 @@ const testRefreshTTL = 7 * 24 * time.Hour
 func newEnv(t *testing.T, cfg Config) *testEnv {
 	t.Helper()
 	cfg.RefreshTTL = testRefreshTTL
-	e := &testEnv{users: newFakeUserRepo(), refresh: &fakeRefreshRepo{}, hasher: &fakeHasher{}}
+	e := &testEnv{users: newFakeUserRepo(), hasher: &fakeHasher{}}
+	e.refresh = &fakeRefreshRepo{users: e.users}
 	svc, err := NewService(Deps{
 		Users: e.users, RefreshTokens: e.refresh, Hasher: e.hasher, Tokens: fakeTokenIssuer{exp: testAccessExp},
 	}, cfg)

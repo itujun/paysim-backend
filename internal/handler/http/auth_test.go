@@ -20,10 +20,11 @@ import (
 )
 
 type fakeAuthService struct {
-	err      error
-	gotUser  auth.RegisterUserInput
-	gotMer   auth.RegisterMerchantInput
-	gotLogin auth.LoginInput
+	err        error
+	gotUser    auth.RegisterUserInput
+	gotMer     auth.RegisterMerchantInput
+	gotLogin   auth.LoginInput
+	gotRefresh *string // nil = Refresh tidak dipanggil
 }
 
 var testUser = &domain.User{
@@ -50,19 +51,24 @@ func (f *fakeAuthService) RegisterMerchant(_ context.Context, in auth.RegisterMe
 	}, nil
 }
 
-func (f *fakeAuthService) Login(_ context.Context, in auth.LoginInput) (*auth.LoginResult, error) {
+func (f *fakeAuthService) Login(_ context.Context, in auth.LoginInput) (*auth.Session, error) {
 	f.gotLogin = in
 	if f.err != nil {
 		return nil, f.err
 	}
 	now := time.Now()
-	return &auth.LoginResult{
+	return &auth.Session{
 		User:             testUser,
 		AccessToken:      "jwt.access.token",
 		AccessExpiresAt:  now.Add(15 * time.Minute),
 		RefreshToken:     "prt_refresh_plaintext",
 		RefreshExpiresAt: now.Add(7 * 24 * time.Hour),
 	}, nil
+}
+
+func (f *fakeAuthService) Refresh(ctx context.Context, token string) (*auth.Session, error) {
+	f.gotRefresh = &token
+	return f.Login(ctx, auth.LoginInput{})
 }
 
 func newAuthTestRouter(svc AuthService) http.Handler {
@@ -159,7 +165,7 @@ func TestRegisterHandler_Errors(t *testing.T) {
 		{"antrean hashing lewat deadline", "/api/auth/register", validUser, fmt.Errorf("hash: %w", context.DeadlineExceeded), 503, response.CodeUnavailable},
 		{"merchant client batal", "/api/auth/register/merchant", validUser, context.Canceled, 499, response.CodeClientClosed},
 		{"login kredensial salah", "/api/auth/login", validUser, auth.ErrInvalidCredentials, 401, response.CodeInvalidCredentials},
-		{"login akun nonaktif", "/api/auth/login", validUser, auth.ErrAccountInactive, 403, response.CodeAccountInactive},
+		{"login akun nonaktif", "/api/auth/login", validUser, domain.ErrAccountInactive, 403, response.CodeAccountInactive},
 		{"login field kosong", "/api/auth/login", validUser, &auth.ValidationError{Field: "credentials", Message: "x"}, 400, response.CodeValidation},
 		{"login JSON rusak", "/api/auth/login", `{`, nil, 400, response.CodeBadRequest},
 		{"login antrean hashing lewat deadline", "/api/auth/login", validUser, context.DeadlineExceeded, 503, response.CodeUnavailable},
@@ -206,7 +212,7 @@ func TestLoginHandler_Success(t *testing.T) {
 		t.Error("response berisi token wajib Cache-Control: no-store")
 	}
 
-	var body loginResponse
+	var body sessionResponse
 	_ = json.Unmarshal(w.Body.Bytes(), &body)
 	if body.AccessToken != "jwt.access.token" || body.TokenType != "Bearer" || body.User.ID != testUser.ID {
 		t.Errorf("body = %+v", body)
@@ -246,5 +252,76 @@ func TestLoginHandler_FailureSetsNoCookie(t *testing.T) {
 		"/api/auth/login", `{"email":"budi@mail.com","password":"salah"}`)
 	if len(w.Result().Cookies()) != 0 {
 		t.Fatal("login gagal tidak boleh menyetel cookie")
+	}
+}
+
+func postRefresh(t *testing.T, r http.Handler, cookieValue string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/refresh", nil)
+	if cookieValue != "" {
+		req.AddCookie(&http.Cookie{Name: refreshCookieName, Value: cookieValue})
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
+}
+
+func TestRefreshHandler_Success(t *testing.T) {
+	svc := &fakeAuthService{}
+	w := postRefresh(t, newAuthTestRouter(svc), "prt_lama")
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body)
+	}
+	if svc.gotRefresh == nil || *svc.gotRefresh != "prt_lama" {
+		t.Fatalf("token dari cookie tidak diteruskan: %v", svc.gotRefresh)
+	}
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Value != "prt_refresh_plaintext" || cookies[0].MaxAge <= 0 {
+		t.Fatalf("cookie baru tidak disetel: %+v", cookies)
+	}
+	var body sessionResponse
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	if body.AccessToken == "" || w.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("body/header salah: %+v", body)
+	}
+}
+
+func TestRefreshHandler_MissingCookieDelegatesEmptyToken(t *testing.T) {
+	svc := &fakeAuthService{err: auth.ErrRefreshTokenInvalid}
+	w := postRefresh(t, newAuthTestRouter(svc), "")
+	if svc.gotRefresh == nil || *svc.gotRefresh != "" || w.Code != http.StatusUnauthorized {
+		t.Fatalf("status=%d got=%v", w.Code, svc.gotRefresh)
+	}
+}
+
+func TestRefreshHandler_Errors(t *testing.T) {
+	cases := []struct {
+		name        string
+		err         error
+		wantStatus  int
+		wantCode    string
+		clearCookie bool
+	}{
+		{"token tidak dikenal", auth.ErrRefreshTokenInvalid, 401, response.CodeTokenInvalid, true},
+		{"token kedaluwarsa", domain.ErrRefreshTokenExpired, 401, response.CodeTokenExpired, true},
+		{"token dipakai ulang", domain.ErrRefreshTokenReused, 401, response.CodeTokenReused, true},
+		{"akun nonaktif", domain.ErrAccountInactive, 403, response.CodeAccountInactive, true},
+		// Gangguan sementara: sesi masih sah → cookie JANGAN dihapus, client cukup mencoba lagi.
+		{"server sibuk", context.DeadlineExceeded, 503, response.CodeUnavailable, false},
+		{"error internal", errors.New("db down"), 500, response.CodeInternal, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := postRefresh(t, newAuthTestRouter(&fakeAuthService{err: tc.err}), "prt_x")
+			if w.Code != tc.wantStatus || errorCode(t, w) != tc.wantCode {
+				t.Fatalf("got %d %s; want %d %s", w.Code, errorCode(t, w), tc.wantStatus, tc.wantCode)
+			}
+			cookies := w.Result().Cookies()
+			cleared := len(cookies) == 1 && cookies[0].MaxAge < 0 && cookies[0].Value == "" && cookies[0].Path == "/api/auth"
+			if cleared != tc.clearCookie {
+				t.Fatalf("cookie dihapus=%v; want %v (%+v)", cleared, tc.clearCookie, cookies)
+			}
+		})
 	}
 }

@@ -51,6 +51,7 @@ func NewRouter(d RouterDeps) *gin.Engine {
 		authGroup.POST("/register", d.Auth.RegisterUser)
 		authGroup.POST("/register/merchant", d.Auth.RegisterMerchant)
 		authGroup.POST("/login", d.Auth.Login)
+		authGroup.POST("/refresh", d.Auth.Refresh)
 	}
 
 	return r

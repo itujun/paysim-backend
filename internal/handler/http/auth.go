@@ -18,7 +18,8 @@ import (
 type AuthService interface {
 	RegisterUser(ctx context.Context, in auth.RegisterUserInput) (*domain.User, error)
 	RegisterMerchant(ctx context.Context, in auth.RegisterMerchantInput) (*auth.RegisterMerchantResult, error)
-	Login(ctx context.Context, in auth.LoginInput) (*auth.LoginResult, error)
+	Login(ctx context.Context, in auth.LoginInput) (*auth.Session, error)
+	Refresh(ctx context.Context, refreshToken string) (*auth.Session, error)
 }
 
 // CookieConfig mengatur atribut cookie refresh token yang bergantung environment.
@@ -56,9 +57,9 @@ type loginRequest struct {
 	Password string `json:"password"`
 }
 
-// loginResponse mengikuti bentuk respons OAuth2 (token_type, expires_in) agar familiar bagi client.
-// Refresh token TIDAK ada di body — hanya di cookie httpOnly.
-type loginResponse struct {
+// sessionResponse (login & refresh) mengikuti bentuk respons OAuth2 (token_type, expires_in)
+// agar familiar bagi client. Refresh token TIDAK ada di body — hanya di cookie httpOnly.
+type sessionResponse struct {
 	AccessToken string       `json:"access_token"`
 	TokenType   string       `json:"token_type"`
 	ExpiresIn   int          `json:"expires_in"` // detik
@@ -152,31 +153,67 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	res, err := h.svc.Login(c.Request.Context(), auth.LoginInput{Email: req.Email, Password: req.Password})
+	s, err := h.svc.Login(c.Request.Context(), auth.LoginInput{Email: req.Email, Password: req.Password})
 	if err != nil {
 		writeAuthError(c, err)
 		return
 	}
+	h.writeSession(c, s)
+}
 
-	h.setRefreshCookie(c, res.RefreshToken, res.RefreshExpiresAt)
+// Refresh godoc: POST /api/auth/refresh — refresh token dibaca dari cookie, bukan body.
+func (h *AuthHandler) Refresh(c *gin.Context) {
+	token, _ := c.Cookie(refreshCookieName) // cookie tidak ada → "" → ditolak usecase
+	s, err := h.svc.Refresh(c.Request.Context(), token)
+	if err != nil {
+		// Sesi sudah mati: hapus cookie agar browser berhenti mengirim token yang tidak berguna.
+		if isSessionDead(err) {
+			h.clearRefreshCookie(c)
+		}
+		writeAuthError(c, err)
+		return
+	}
+	h.writeSession(c, s)
+}
+
+func isSessionDead(err error) bool {
+	return errors.Is(err, auth.ErrRefreshTokenInvalid) ||
+		errors.Is(err, domain.ErrRefreshTokenReused) ||
+		errors.Is(err, domain.ErrRefreshTokenExpired) ||
+		errors.Is(err, domain.ErrAccountInactive)
+}
+
+// writeSession menulis response sukses login/refresh: cookie refresh + access token di body.
+func (h *AuthHandler) writeSession(c *gin.Context, s *auth.Session) {
+	h.setRefreshCookie(c, s.RefreshToken, s.RefreshExpiresAt)
 	c.Header("Cache-Control", "no-store") // response berisi token
-	c.JSON(http.StatusOK, loginResponse{
-		AccessToken: res.AccessToken,
+	c.JSON(http.StatusOK, sessionResponse{
+		AccessToken: s.AccessToken,
 		TokenType:   "Bearer",
-		ExpiresIn:   int(time.Until(res.AccessExpiresAt).Round(time.Second).Seconds()),
-		ExpiresAt:   res.AccessExpiresAt.UTC(),
-		User:        toUserResponse(res.User),
+		ExpiresIn:   int(time.Until(s.AccessExpiresAt).Round(time.Second).Seconds()),
+		ExpiresAt:   s.AccessExpiresAt.UTC(),
+		User:        toUserResponse(s.User),
 	})
 }
 
 func (h *AuthHandler) setRefreshCookie(c *gin.Context, token string, expiresAt time.Time) {
+	h.writeRefreshCookie(c, token, expiresAt.UTC(), int(time.Until(expiresAt).Seconds()))
+}
+
+// clearRefreshCookie: MaxAge < 0 → browser langsung menghapus cookie. Atribut Path wajib
+// sama dengan saat dibuat, kalau tidak browser menganggapnya cookie lain.
+func (h *AuthHandler) clearRefreshCookie(c *gin.Context) {
+	h.writeRefreshCookie(c, "", time.Unix(0, 0).UTC(), -1)
+}
+
+func (h *AuthHandler) writeRefreshCookie(c *gin.Context, value string, expires time.Time, maxAge int) {
 	//nolint:gosec // G124: Secure sengaja dinamis (false hanya di APP_ENV=development, tanpa TLS); HttpOnly & SameSite selalu aman
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     refreshCookieName,
-		Value:    token,
+		Value:    value,
 		Path:     refreshCookiePath,
-		Expires:  expiresAt.UTC(),
-		MaxAge:   int(time.Until(expiresAt).Seconds()),
+		Expires:  expires,
+		MaxAge:   maxAge,
 		HttpOnly: true,
 		Secure:   h.cookie.Secure,
 		SameSite: http.SameSiteStrictMode,
@@ -195,8 +232,14 @@ func writeAuthError(c *gin.Context, err error) {
 		response.Error(c, http.StatusConflict, response.CodeEmailAlreadyExists, "Email sudah terdaftar")
 	case errors.Is(err, auth.ErrInvalidCredentials):
 		response.Error(c, http.StatusUnauthorized, response.CodeInvalidCredentials, "Email atau password salah")
-	case errors.Is(err, auth.ErrAccountInactive):
+	case errors.Is(err, domain.ErrAccountInactive):
 		response.Error(c, http.StatusForbidden, response.CodeAccountInactive, "Akun dinonaktifkan")
+	case errors.Is(err, auth.ErrRefreshTokenInvalid):
+		response.Error(c, http.StatusUnauthorized, response.CodeTokenInvalid, "Sesi tidak valid, silakan login")
+	case errors.Is(err, domain.ErrRefreshTokenExpired):
+		response.Error(c, http.StatusUnauthorized, response.CodeTokenExpired, "Sesi kedaluwarsa, silakan login ulang")
+	case errors.Is(err, domain.ErrRefreshTokenReused):
+		response.Error(c, http.StatusUnauthorized, response.CodeTokenReused, "Sesi dicabut karena token dipakai ulang, silakan login ulang")
 	case response.ContextError(c, err):
 	default:
 		_ = c.Error(err)

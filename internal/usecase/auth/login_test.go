@@ -103,8 +103,8 @@ func TestLogin_InactiveAccount(t *testing.T) {
 	if _, err := e.svc.Login(context.Background(), LoginInput{Email: u.Email, Password: "salah12345"}); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("password salah: err = %v", err)
 	}
-	if _, err := e.svc.Login(context.Background(), LoginInput{Email: u.Email, Password: "rahasia123"}); !errors.Is(err, ErrAccountInactive) {
-		t.Fatalf("password benar: err = %v; want ErrAccountInactive", err)
+	if _, err := e.svc.Login(context.Background(), LoginInput{Email: u.Email, Password: "rahasia123"}); !errors.Is(err, domain.ErrAccountInactive) {
+		t.Fatalf("password benar: err = %v; want domain.ErrAccountInactive", err)
 	}
 	if len(e.refresh.tokens) != 0 {
 		t.Fatal("akun nonaktif tidak boleh mendapat refresh token")

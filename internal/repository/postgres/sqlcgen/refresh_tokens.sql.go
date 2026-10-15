@@ -44,3 +44,61 @@ func (q *Queries) CreateRefreshToken(ctx context.Context, arg CreateRefreshToken
 	)
 	return i, err
 }
+
+const getRefreshTokenWithOwnerForUpdate = `-- name: GetRefreshTokenWithOwnerForUpdate :one
+SELECT rt.id, rt.user_id, rt.family_id, rt.token_hash, rt.expires_at, rt.revoked, rt.created_at, u.id, u.email, u.password_hash, u.role, u.is_active, u.created_at, u.updated_at
+FROM refresh_tokens rt
+JOIN users u ON u.id = rt.user_id
+WHERE rt.token_hash = $1
+FOR UPDATE OF rt
+`
+
+type GetRefreshTokenWithOwnerForUpdateRow struct {
+	RefreshToken RefreshToken
+	User         User
+}
+
+// Mengambil token beserta pemiliknya dalam SATU query di dalam tx rotasi, agar tidak ada
+// query DB yang bisa gagal setelah COMMIT (token lama sudah revoked tapi token baru belum
+// sampai ke klien → retry klien terbaca sebagai reuse → sesi sah ikut mati).
+// FOR UPDATE OF rt: hanya baris token yang dikunci (bukan users). Request kedua dengan token
+// yang sama menunggu di sini, lalu melihat revoked = true (sudah dirotasi request pertama).
+func (q *Queries) GetRefreshTokenWithOwnerForUpdate(ctx context.Context, tokenHash string) (GetRefreshTokenWithOwnerForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getRefreshTokenWithOwnerForUpdate, tokenHash)
+	var i GetRefreshTokenWithOwnerForUpdateRow
+	err := row.Scan(
+		&i.RefreshToken.ID,
+		&i.RefreshToken.UserID,
+		&i.RefreshToken.FamilyID,
+		&i.RefreshToken.TokenHash,
+		&i.RefreshToken.ExpiresAt,
+		&i.RefreshToken.Revoked,
+		&i.RefreshToken.CreatedAt,
+		&i.User.ID,
+		&i.User.Email,
+		&i.User.PasswordHash,
+		&i.User.Role,
+		&i.User.IsActive,
+		&i.User.CreatedAt,
+		&i.User.UpdatedAt,
+	)
+	return i, err
+}
+
+const revokeRefreshToken = `-- name: RevokeRefreshToken :exec
+UPDATE refresh_tokens SET revoked = true WHERE id = $1
+`
+
+func (q *Queries) RevokeRefreshToken(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, revokeRefreshToken, id)
+	return err
+}
+
+const revokeRefreshTokenFamily = `-- name: RevokeRefreshTokenFamily :exec
+UPDATE refresh_tokens SET revoked = true WHERE family_id = $1 AND NOT revoked
+`
+
+func (q *Queries) RevokeRefreshTokenFamily(ctx context.Context, familyID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, revokeRefreshTokenFamily, familyID)
+	return err
+}

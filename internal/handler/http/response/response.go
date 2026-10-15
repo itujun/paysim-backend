@@ -28,6 +28,9 @@ const (
 
 	CodeInvalidCredentials = "INVALID_CREDENTIALS" //nolint:gosec // G101: kode error, bukan kredensial
 	CodeAccountInactive    = "ACCOUNT_INACTIVE"
+	CodeTokenInvalid       = "TOKEN_INVALID"
+	CodeTokenExpired       = "TOKEN_EXPIRED"
+	CodeTokenReused        = "TOKEN_REUSED"
 )
 
 // StatusClientClosedRequest (499, konvensi nginx): client memutus koneksi sebelum

@@ -78,3 +78,21 @@ Semua error memakai satu format:
 ```
 
 Setiap response membawa header `X-Request-ID` (diteruskan dari client jika valid) yang juga tercatat di log.
+
+## Keamanan Sesi (Auth)
+
+- **Access token** JWT HS256, 15 menit. Dikembalikan di body respons login/refresh, lalu dikirim klien lewat header `Authorization: Bearer ...`. Stateless, tidak bisa dicabut — karena itu umurnya pendek.
+- **Refresh token** opaque, hanya di cookie `paysim_refresh` (`HttpOnly; SameSite=Strict; Path=/api/auth`). Database hanya menyimpan SHA-256-nya.
+- **Rotasi + deteksi reuse:** setiap `POST /api/auth/refresh` mencabut token lama dan menerbitkan token baru dalam satu transaksi (`SELECT ... FOR UPDATE`). Token lama yang dipakai lagi dianggap dicuri → seluruh sesi (family) dicabut.
+- **Umur sesi absolut** 7 hari sejak login; rotasi tidak memperpanjangnya.
+
+### Trade-off sadar: tanpa grace window
+
+Reuse dideteksi tanpa toleransi waktu. Akibatnya dua kasus sah ikut mematikan sesi:
+
+| Kasus | Mitigasi |
+|---|---|
+| Dua tab/request refresh bersamaan | Frontend **wajib single-flight**: satu refresh berjalan, request lain menunggu hasilnya |
+| Respons refresh hilang di jaringan (token baru tak sampai, klien retry dengan token lama) | Tidak dimitigasi — pengguna login ulang |
+
+Kasus kedua hanya bisa ditutup dengan *grace window* singkat (±10 detik): token yang baru dirotasi masih diterima dalam jendela itu tanpa dianggap reuse. Sengaja tidak diimplementasikan — menambah state (waktu rotasi per token) dan kompleksitas, sekaligus membuka jendela kecil bagi pencuri; deteksi pencurian yang ketat lebih diutamakan untuk simulasi payment gateway.

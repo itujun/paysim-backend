@@ -2,7 +2,7 @@
 
 *Jembatan antar sesi. Baca di awal sesi, perbarui di commit yang sama dengan task yang diselesaikan. Ringkas: posisi, keputusan + alasan, isu terbuka. Detail perubahan ada di `git log --grep "T<id>"`.*
 
-**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — T1.3 selesai → berikutnya T1.4 (refresh token rotation)
+**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — T1.4 selesai → berikutnya T1.5 (middleware JWT + RBAC)
 
 ## Status Task
 
@@ -28,8 +28,8 @@
 |---|---|---|---|
 | T1.1 | Domain `User` + `Merchant` (+ `RefreshToken`, `Money`), migrasi `000004`, sqlc | ✅ | `052a5e5` |
 | T1.2 | Register user & merchant (Argon2id) — `POST /api/auth/register`, `/register/merchant` | ✅ | `b562294`, `7659829` |
-| T1.3 | Login (access + refresh token) — `POST /api/auth/login` + middleware timeout request | ✅ | — |
-| T1.4 | Refresh token rotation | ⏳ | — |
+| T1.3 | Login (access + refresh token) — `POST /api/auth/login` + middleware timeout request | ✅ | `6f48cfd` |
+| T1.4 | Refresh token rotation — `POST /api/auth/refresh` | ✅ | — |
 | T1.5 | Middleware JWT + RBAC | ⏳ | — |
 | T1.6 | Logout | ⏳ | — |
 | T1.7 | Unit test alur auth | ⏳ | — |
@@ -67,12 +67,20 @@
 | Login: email tak terdaftar tetap menjalankan Argon2 terhadap `dummyHash` (dibuat saat startup dengan hasher yang sama) | Anti user-enumeration via timing. Terukur e2e: selisih median 0,7 ms (noise p10–p90 ≈ 13 ms) |
 | Status `is_active` dicek SETELAH password benar | Orang tanpa password tidak bisa tahu akun mana yang dinonaktifkan |
 | Middleware `Timeout` (`HTTP_REQUEST_TIMEOUT`, default 10s, wajib < `HTTP_WRITE_TIMEOUT`) hanya memasang deadline ctx, tidak menulis response | `WriteTimeout` tidak membatalkan ctx; tanpa deadline antrean semaphore & query DB tak berujung. Tidak menulis response sendiri → tidak ada race tulis ResponseWriter |
+| Aturan refresh token sebagai method entitas: `CheckUsable(now, owner)` urutan reuse → expired → pemilik nonaktif, `RevokesSession` (reuse & nonaktif mencabut family), `Successor` (mewarisi user, family, expiry). Repository `Rotate` hanya menyediakan data + tx + lock | Aturan bisnis di domain, bukan di SQL/repo. Pencabutan family wajib di-COMMIT sebelum error dikembalikan (ditandai variabel, bukan error dari fn tx yang memicu rollback) |
+| Umur sesi absolut: token hasil rotasi mewarisi `expires_at` (7 hari sejak login), tidak diperpanjang | Sesi — termasuk yang dicuri — tidak bisa hidup selamanya hanya dengan terus di-refresh. Konsekuensi: login ulang tiap 7 hari |
+| **Invarian rotasi: tidak ada I/O setelah COMMIT.** Pemilik token diambil di query yang sama (`JOIN users ... FOR UPDATE OF rt`); setelah commit hanya sign JWT (CPU) | Jika query terpisah gagal setelah commit, token lama sudah revoked tapi token baru tak sampai ke klien → retry terbaca reuse → sesi sah mati (ditemukan saat review T1.4, ada test regresi + mutation test). Role/status terbaru berlaku paling lambat saat refresh berikutnya (≤ 15 menit) |
+| Tanpa grace window untuk reuse (didokumentasikan di README) | Retry jaringan sah (respons refresh hilang) mematikan sesi; diterima demi deteksi pencurian yang ketat. Dua tab ditutup lewat single-flight frontend |
+| Refresh gagal karena sesi mati (invalid/expired/reused/nonaktif) → cookie dihapus (`Max-Age=0`); gagal sementara (503/500) → cookie dipertahankan | Browser berhenti mengirim token mati, tapi sesi sah tidak hilang hanya karena server sibuk |
 | Helper error di `internal/handler/http/response` | Format `{ "error": { code, message } }` dipakai handler & middleware dari satu tempat |
 
 ## Isu Terbuka
 
 - [ ] **T2.7** — Proteksi SSRF di level koneksi untuk HTTP client webhook: `net.Dialer.Control` menolak IP loopback/private/link-local/unspecified **setelah** DNS resolve (tahan DNS rebinding), dan `CheckRedirect` mengembalikan `http.ErrUseLastResponse` (redirect tidak diikuti)
 - [ ] **WAJIB sebelum deploy (T4.6):** rate limit `/auth/register` & `/auth/login` (T4.2) — 409 `EMAIL_ALREADY_EXISTS` membuka celah enumerasi email, dan login adalah target brute-force
+- [ ] **Frontend wajib single-flight refresh**: dua `POST /api/auth/refresh` serentak dengan cookie sama → yang kedua dianggap reuse dan sesi dicabut (terverifikasi e2e: 20 serentak → 1 sukses, 19 × 401). Antrekan request lain selama refresh berlangsung
+- [ ] Pembersihan berkala `refresh_tokens` yang expired/revoked (tabel terus bertambah tiap rotasi) — kandidat job di worker Fase 2
+- [ ] Integration test `Rotate` + `FOR UPDATE` di Postgres asli (sekarang terverifikasi e2e manual + fake di unit test) — T1.18 testcontainers
 - [ ] Repo frontend butuh CI (lint → typecheck → build) dan README sendiri
 - [ ] Log internal go-redis masih lewat `log` bawaan Go, belum zap (Fase 4 / T4.4)
 - [ ] Samakan versi Go antara `CLAUDE.md` (1.27.x) dan proyek (1.26.5)

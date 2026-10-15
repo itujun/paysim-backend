@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -45,14 +46,70 @@ func (f fakeTokenIssuer) Issue(userID uuid.UUID, role string) (string, time.Time
 type fakeRefreshRepo struct {
 	mu     sync.Mutex
 	tokens []domain.RefreshToken
+	users  *fakeUserRepo // pemilik token dibaca "di dalam transaksi" seperti JOIN di repo asli
 }
 
 func (r *fakeRefreshRepo) Create(_ context.Context, t *domain.RefreshToken) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.insert(t)
+	return nil
+}
+
+func (r *fakeRefreshRepo) insert(t *domain.RefreshToken) {
 	t.ID, t.CreatedAt = uuid.Must(uuid.NewV7()), time.Now()
 	r.tokens = append(r.tokens, *t)
+}
+
+// Rotate meniru kontrak repository asli; mutex menggantikan peran SELECT ... FOR UPDATE.
+// Pemilik dibaca langsung dari map (bukan lewat GetByID) — setara JOIN di dalam tx.
+func (r *fakeRefreshRepo) Rotate(_ context.Context, oldHash, nextHash string, now time.Time) (domain.RefreshRotation, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := slices.IndexFunc(r.tokens, func(t domain.RefreshToken) bool { return t.TokenHash == oldHash })
+	if i < 0 {
+		return domain.RefreshRotation{}, domain.ErrNotFound
+	}
+	old := r.tokens[i]
+	r.users.mu.Lock()
+	owner, err := r.users.byID(old.UserID)
+	r.users.mu.Unlock()
+	if err != nil {
+		return domain.RefreshRotation{}, err
+	}
+
+	if err := old.CheckUsable(now, *owner); err != nil {
+		if domain.RevokesSession(err) {
+			r.revokeFamily(old.FamilyID)
+		}
+		return domain.RefreshRotation{}, err
+	}
+	r.tokens[i].Revoked, old.Revoked = true, true
+	next := old.Successor(nextHash)
+	r.insert(&next)
+	return domain.RefreshRotation{Old: old, Next: next, Owner: *owner}, nil
+}
+
+func (r *fakeRefreshRepo) RevokeFamily(_ context.Context, familyID uuid.UUID) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.revokeFamily(familyID)
 	return nil
+}
+
+func (r *fakeRefreshRepo) revokeFamily(familyID uuid.UUID) {
+	for i := range r.tokens {
+		if r.tokens[i].FamilyID == familyID {
+			r.tokens[i].Revoked = true
+		}
+	}
+}
+
+func (r *fakeRefreshRepo) byHash(hash string) domain.RefreshToken {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := slices.IndexFunc(r.tokens, func(t domain.RefreshToken) bool { return t.TokenHash == hash })
+	return r.tokens[i]
 }
 
 // fakeUserRepo meniru perilaku penting repository asli: email unik & pengisian ID/timestamp.
@@ -62,6 +119,7 @@ type fakeUserRepo struct {
 	merchants map[uuid.UUID]domain.Merchant
 	wallets   map[uuid.UUID]bool // user_id yang punya wallet
 	err       error              // jika di-set, semua Create gagal dengan error ini
+	getErr    error              // jika di-set, GetByID gagal (meniru DB blip)
 }
 
 func newFakeUserRepo() *fakeUserRepo {
@@ -119,6 +177,13 @@ func (r *fakeUserRepo) GetByEmail(_ context.Context, email string) (*domain.User
 func (r *fakeUserRepo) GetByID(_ context.Context, id uuid.UUID) (*domain.User, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.getErr != nil {
+		return nil, r.getErr
+	}
+	return r.byID(id)
+}
+
+func (r *fakeUserRepo) byID(id uuid.UUID) (*domain.User, error) {
 	for _, u := range r.users {
 		if u.ID == id {
 			return &u, nil
