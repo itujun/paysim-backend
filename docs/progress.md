@@ -27,7 +27,7 @@
 | ID | Task | Status | Commit |
 |---|---|---|---|
 | T1.1 | Domain `User` + `Merchant` (+ `RefreshToken`, `Money`), migrasi `000004`, sqlc | ✅ | `052a5e5` |
-| T1.2 | Register user & merchant (Argon2id) — `POST /api/auth/register`, `/register/merchant` | ✅ | — |
+| T1.2 | Register user & merchant (Argon2id) — `POST /api/auth/register`, `/register/merchant` | ✅ | `b562294` + hardening |
 | T1.3 | Login (access + refresh token) | ⏳ | — |
 | T1.4 | Refresh token rotation | ⏳ | — |
 | T1.5 | Middleware JWT + RBAC | ⏳ | — |
@@ -56,14 +56,19 @@
 | Validasi isi field di usecase (`auth.ValidationError` → 400 `VALIDATION_ERROR`), handler hanya cek bentuk JSON (`bindJSON`, maks 64 KiB) | Satu sumber aturan — berlaku juga bila usecase dipanggil dari luar HTTP (seed/CLI). Pesan = error field pertama |
 | Email dinormalisasi trim + lowercase sebelum simpan/cari | UNIQUE di DB case-sensitive; tanpa ini `Budi@x` dan `budi@x` jadi dua akun |
 | API key `psk_sb_` + 32 byte base64url, disimpan SHA-256 (`pkg/randtoken`, dipakai ulang untuk refresh token) | Prefix memudahkan deteksi kebocoran; response register merchant `Cache-Control: no-store` |
-| Callback URL merchant: http diizinkan kecuali production (`auth.Config.RequireHTTPSCallback`) | Dev/demo pakai `localhost`. Proteksi SSRF (blok IP privat) saat pengiriman webhook di Fase 2 |
+| Callback URL merchant: http diizinkan kecuali production (`auth.Config.RequireHTTPSCallback`) | Dev/demo pakai `localhost`. Proteksi SSRF di level koneksi saat webhook dikirim (T2.7) — validasi saat register tidak cukup karena DNS bisa berubah |
 | Timestamp di response JSON selalu UTC | pgx mengembalikan zona lokal mesin; output harus konsisten antar server |
+| `409 EMAIL_ALREADY_EXISTS` dipertahankan (bukan respons generik anti-enumerasi) | Trade-off UX untuk portofolio: user langsung tahu email sudah dipakai. Mitigasi enumerasi lewat rate limit register/login (T4.2) |
+| CHECK `email = lower(email)` di DB (migrasi `000005`), selain normalisasi di usecase | Defense in depth: UNIQUE case-sensitive jadi efektif case-insensitive untuk semua jalur insert (seed, SQL manual). Migrasi yang sudah applied tidak diedit → rencana nomor migrasi berikutnya bergeser +1 |
+| Hashing Argon2id dibatasi semaphore (`password.NewHasher(params, n)`, default `GOMAXPROCS(0)`), dipakai bersama Hash & Verify | Tanpa batas, N request serentak = N × 19 MiB RAM (vektor DoS). `GOMAXPROCS` bukan `NumCPU` karena sejak Go 1.25 mengikuti limit CPU container |
+| Error context → `499 CLIENT_CLOSED_REQUEST` (Canceled) / `503 SERVICE_UNAVAILABLE` + `Retry-After` (DeadlineExceeded) via `response.ContextError` | Bukan kesalahan server → tidak dicatat sebagai 500/ERROR di log |
 | Helper error di `internal/handler/http/response` | Format `{ "error": { code, message } }` dipakai handler & middleware dari satu tempat |
 
 ## Isu Terbuka
 
-- [ ] Proteksi SSRF callback URL merchant (blok IP privat/loopback) saat webhook dikirim — Fase 2 (T2.6)
-- [ ] Rate limit `/auth/register` & `/auth/login` (T4.2) — 409 `EMAIL_ALREADY_EXISTS` membuka celah enumerasi email
+- [ ] **T2.7** — Proteksi SSRF di level koneksi untuk HTTP client webhook: `net.Dialer.Control` menolak IP loopback/private/link-local/unspecified **setelah** DNS resolve (tahan DNS rebinding), dan `CheckRedirect` mengembalikan `http.ErrUseLastResponse` (redirect tidak diikuti)
+- [ ] **WAJIB sebelum deploy (T4.6):** rate limit `/auth/register` & `/auth/login` (T4.2) — 409 `EMAIL_ALREADY_EXISTS` membuka celah enumerasi email, dan login adalah target brute-force
+- [ ] Request belum punya deadline (`http.Server.WriteTimeout` tidak membatalkan `ctx` request) → antrean semaphore hashing hanya berhenti saat client putus, jalur 503 belum bisa terpicu. Usulan: middleware timeout yang memasang `context.WithTimeout` per request
 - [ ] Repo frontend butuh CI (lint → typecheck → build) dan README sendiri
 - [ ] Log internal go-redis masih lewat `log` bawaan Go, belum zap (Fase 4 / T4.4)
 - [ ] Samakan versi Go antara `CLAUDE.md` (1.27.x) dan proyek (1.26.5)

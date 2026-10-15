@@ -3,6 +3,8 @@
 package response
 
 import (
+	"context"
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -17,11 +19,17 @@ const (
 	CodeConflict         = "CONFLICT"
 	CodeMethodNotAllowed = "METHOD_NOT_ALLOWED"
 	CodeInternal         = "INTERNAL_ERROR"
+	CodeUnavailable      = "SERVICE_UNAVAILABLE"
+	CodeClientClosed     = "CLIENT_CLOSED_REQUEST"
 
 	// 409 = konflik state; jenis konfliknya dibedakan lewat code.
 	// TODO(T4.2): rate limit /auth/register & /auth/login — 409 ini membuka celah enumerasi email.
 	CodeEmailAlreadyExists = "EMAIL_ALREADY_EXISTS"
 )
+
+// StatusClientClosedRequest (499, konvensi nginx): client memutus koneksi sebelum
+// response siap. Body-nya tidak akan terbaca; status ini ada untuk log (level warn, bukan error).
+const StatusClientClosedRequest = 499
 
 type ErrorBody struct {
 	Code    string `json:"code"`
@@ -35,6 +43,23 @@ type ErrorEnvelope struct {
 // Error menulis response error dan menghentikan handler chain berikutnya.
 func Error(c *gin.Context, status int, code, message string) {
 	c.AbortWithStatusJSON(status, ErrorEnvelope{Error: ErrorBody{Code: code, Message: message}})
+}
+
+// ContextError menangani error akibat context request selesai. Mengembalikan false
+// jika err bukan error context, sehingga pemanggil bisa lanjut ke pemetaan lain.
+//   - context.Canceled         → 499: client pergi, bukan kesalahan server.
+//   - context.DeadlineExceeded → 503 + Retry-After: server sedang penuh (mis. antrean hashing).
+func ContextError(c *gin.Context, err error) bool {
+	switch {
+	case errors.Is(err, context.Canceled):
+		Error(c, StatusClientClosedRequest, CodeClientClosed, "Request dibatalkan oleh client")
+	case errors.Is(err, context.DeadlineExceeded):
+		c.Header("Retry-After", "1")
+		Error(c, http.StatusServiceUnavailable, CodeUnavailable, "Server sedang sibuk, coba lagi sebentar")
+	default:
+		return false
+	}
+	return true
 }
 
 func InternalError(c *gin.Context) {

@@ -101,7 +101,7 @@ erDiagram
 | Kolom | Tipe | Keterangan |
 |---|---|---|
 | id | UUID PK | `uuidv7()` |
-| email | TEXT UNIQUE NOT NULL | |
+| email | TEXT UNIQUE NOT NULL | CHECK `email = lower(email)` (`chk_users_email_lower`) — UNIQUE jadi efektif case-insensitive di semua jalur insert |
 | password_hash | TEXT NOT NULL | Argon2id |
 | role | TEXT NOT NULL | CHECK IN ('user','merchant','admin') |
 | is_active | BOOLEAN NOT NULL DEFAULT true | untuk nonaktifkan akun (US5.5) |
@@ -203,7 +203,8 @@ CREATE TABLE users (
     role TEXT NOT NULL CHECK (role IN ('user', 'merchant', 'admin')),
     is_active BOOLEAN NOT NULL DEFAULT true,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT chk_users_email_lower CHECK (email = lower(email)) -- ditambahkan via migrasi 000005
 );
 
 CREATE TABLE wallets (
@@ -359,16 +360,17 @@ Alur:
 
 ## 7. Urutan Migrasi
 
-Mengikuti dependency foreign key, sesuai konvensi `golang-migrate`:
+Mengikuti dependency foreign key, sesuai konvensi `golang-migrate`. Migrasi yang sudah di-apply tidak pernah diedit — perubahan skema selalu lewat file baru, sehingga nomor rencana di bawah bergeser.
 
-1. `000001_create_users`
-2. `000002_create_wallets`
-3. `000003_create_merchants`
-4. `000004_create_refresh_tokens`
-5. `000005_create_payment_requests`
-6. `000006_create_transactions`
-7. `000007_create_refunds`
-8. `000008_create_webhook_logs`
+1. `000001_create_users` ✅
+2. `000002_create_wallets` ✅
+3. `000003_create_merchants` ✅
+4. `000004_create_refresh_tokens` ✅
+5. `000005_add_users_email_lower_check` ✅ — sisipan T1.2 (bukan bagian rencana awal)
+6. `000006_create_payment_requests`
+7. `000007_create_transactions`
+8. `000008_create_refunds`
+9. `000009_create_webhook_logs`
 
 ## 8. Langkah Selanjutnya
 

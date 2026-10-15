@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -134,6 +135,9 @@ func TestRegisterHandler_Errors(t *testing.T) {
 		{"validasi usecase", "/api/auth/register", validUser, &auth.ValidationError{Field: "password", Message: "lemah"}, 400, response.CodeValidation},
 		{"email duplikat", "/api/auth/register", validUser, domain.ErrEmailAlreadyExists, 409, response.CodeEmailAlreadyExists},
 		{"error internal", "/api/auth/register", validUser, errors.New("db down"), 500, response.CodeInternal},
+		{"client batal", "/api/auth/register", validUser, context.Canceled, 499, response.CodeClientClosed},
+		{"antrean hashing lewat deadline", "/api/auth/register", validUser, fmt.Errorf("hash: %w", context.DeadlineExceeded), 503, response.CodeUnavailable},
+		{"merchant client batal", "/api/auth/register/merchant", validUser, context.Canceled, 499, response.CodeClientClosed},
 		{"merchant email duplikat", "/api/auth/register/merchant", validUser, domain.ErrEmailAlreadyExists, 409, response.CodeEmailAlreadyExists},
 		{"merchant validasi", "/api/auth/register/merchant", validUser, &auth.ValidationError{Field: "callback_url", Message: "x"}, 400, response.CodeValidation},
 	}
@@ -152,5 +156,13 @@ func TestRegisterHandler_InternalErrorNotLeaked(t *testing.T) {
 		"/api/auth/register", `{"email":"a@b.id","password":"rahasia123"}`)
 	if strings.Contains(w.Body.String(), "paysim") {
 		t.Fatalf("detail error internal bocor: %s", w.Body)
+	}
+}
+
+func TestRegisterHandler_DeadlineSetsRetryAfter(t *testing.T) {
+	w := postJSON(t, newAuthTestRouter(&fakeAuthService{err: context.DeadlineExceeded}),
+		"/api/auth/register", `{"email":"a@b.id","password":"rahasia123"}`)
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") != "1" {
+		t.Fatalf("status=%d Retry-After=%q", w.Code, w.Header().Get("Retry-After"))
 	}
 }

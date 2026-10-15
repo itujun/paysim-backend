@@ -36,7 +36,11 @@ func (s *Service) RegisterUser(ctx context.Context, in RegisterUserInput) (*doma
 		return nil, err
 	}
 
-	u := &domain.User{Email: email, PasswordHash: s.hasher.Hash(in.Password), Role: domain.RoleUser}
+	hash, err := s.hasher.Hash(ctx, in.Password)
+	if err != nil {
+		return nil, err
+	}
+	u := &domain.User{Email: email, PasswordHash: hash, Role: domain.RoleUser}
 	if err := s.users.CreateWithWallet(ctx, u); err != nil {
 		return nil, err
 	}
@@ -58,8 +62,12 @@ func (s *Service) RegisterMerchant(ctx context.Context, in RegisterMerchantInput
 		return nil, err
 	}
 
+	hash, err := s.hasher.Hash(ctx, in.Password)
+	if err != nil {
+		return nil, err
+	}
 	apiKey := randtoken.New(apiKeyPrefix)
-	u := &domain.User{Email: email, PasswordHash: s.hasher.Hash(in.Password), Role: domain.RoleMerchant}
+	u := &domain.User{Email: email, PasswordHash: hash, Role: domain.RoleMerchant}
 	m := &domain.Merchant{BusinessName: name, APIKeyHash: randtoken.Hash(apiKey), CallbackURL: callback}
 	if err := s.users.CreateWithMerchant(ctx, u, m); err != nil {
 		return nil, err

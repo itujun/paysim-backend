@@ -58,7 +58,7 @@ func run() error {
 
 	// Wiring dependency: repository → usecase → handler (arah dependency ke dalam).
 	userRepo := postgres.NewUserRepository(pool)
-	authSvc := auth.NewService(userRepo, password.NewHasher(password.DefaultParams), auth.Config{
+	authSvc := auth.NewService(userRepo, password.NewHasher(password.DefaultParams, 0), auth.Config{
 		RequireHTTPSCallback: cfg.App.IsProduction(),
 	})
 

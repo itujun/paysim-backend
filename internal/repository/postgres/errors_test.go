@@ -22,6 +22,7 @@ func TestIsUniqueViolation(t *testing.T) {
 		{"email duplikat ter-wrap", fmt.Errorf("ctx: %w", emailDup), true},
 		{"unique constraint lain", &pgconn.PgError{Code: "23505", ConstraintName: "merchants_api_key_hash_key"}, false},
 		{"bukan unique violation", &pgconn.PgError{Code: "23514", ConstraintName: "users_email_key"}, false},
+		{"CHECK email lowercase (000005)", &pgconn.PgError{Code: "23514", ConstraintName: "chk_users_email_lower"}, false},
 		{"error biasa", errors.New("boom"), false},
 		{"nil", nil, false},
 	}

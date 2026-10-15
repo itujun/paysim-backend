@@ -111,7 +111,8 @@ func (h *AuthHandler) RegisterMerchant(c *gin.Context) {
 	})
 }
 
-// writeAuthError memetakan error usecase/domain ke HTTP. Error tak dikenal → 500,
+// writeAuthError memetakan error usecase/domain ke HTTP. Error context (client batal /
+// antrean hashing lewat deadline) → 499/503, bukan 500. Error tak dikenal → 500,
 // detailnya dicatat ke log (via c.Error) tapi tidak dibocorkan ke client.
 func writeAuthError(c *gin.Context, err error) {
 	var ve *auth.ValidationError
@@ -120,6 +121,7 @@ func writeAuthError(c *gin.Context, err error) {
 		response.Error(c, http.StatusBadRequest, response.CodeValidation, ve.Error())
 	case errors.Is(err, domain.ErrEmailAlreadyExists):
 		response.Error(c, http.StatusConflict, response.CodeEmailAlreadyExists, "Email sudah terdaftar")
+	case response.ContextError(c, err):
 	default:
 		_ = c.Error(err)
 		response.InternalError(c)

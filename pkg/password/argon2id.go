@@ -7,11 +7,13 @@
 package password
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 
 	"golang.org/x/crypto/argon2"
@@ -41,31 +43,76 @@ var ErrMalformedHash = errors.New("password: format hash tidak valid")
 
 var b64 = base64.RawStdEncoding
 
-type Hasher struct{ p Params }
+// Hasher membatasi jumlah hashing yang berjalan bersamaan dengan semaphore.
+// Tanpa batas, N request serentak memakan N × Params.Memory RAM (200 × 19 MiB ≈ 4 GB) —
+// vektor DoS memori. Dengan batas, request ke-(kapasitas+1) mengantre sampai slot
+// kosong atau ctx-nya selesai.
+type Hasher struct {
+	p     Params
+	sem   chan struct{}
+	idKey func(password, salt []byte, time, memory uint32, threads uint8, keyLen uint32) []byte // diganti di test
+}
 
-func NewHasher(p Params) *Hasher { return &Hasher{p: p} }
+// NewHasher: maxConcurrent ≤ 0 → runtime.GOMAXPROCS(0). Argon2id (p=1) memakai satu core
+// penuh per hashing, jadi melebihi jumlah CPU hanya menambah antrean di scheduler sekaligus RAM.
+// GOMAXPROCS (bukan NumCPU) karena sejak Go 1.25 ia mengikuti limit CPU cgroup container,
+// sedangkan NumCPU selalu melaporkan CPU mesin host.
+func NewHasher(p Params, maxConcurrent int) *Hasher {
+	if maxConcurrent <= 0 {
+		maxConcurrent = runtime.GOMAXPROCS(0)
+	}
+	return &Hasher{p: p, sem: make(chan struct{}, maxConcurrent), idKey: argon2.IDKey}
+}
 
 // Hash membuat hash PHC dengan salt acak baru — password sama menghasilkan hash berbeda.
-func (h *Hasher) Hash(plain string) string {
+// Mengembalikan ctx.Err() jika ctx selesai saat masih mengantre.
+func (h *Hasher) Hash(ctx context.Context, plain string) (string, error) {
+	if err := h.acquire(ctx); err != nil {
+		return "", err
+	}
+	defer h.release()
+
 	salt := make([]byte, h.p.SaltLength)
 	_, _ = rand.Read(salt) // crypto/rand.Read tidak pernah gagal sejak Go 1.24
-	key := argon2.IDKey([]byte(plain), salt, h.p.Iterations, h.p.Memory, h.p.Parallelism, h.p.KeyLength)
+	key := h.idKey([]byte(plain), salt, h.p.Iterations, h.p.Memory, h.p.Parallelism, h.p.KeyLength)
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
 		argon2.Version, h.p.Memory, h.p.Iterations, h.p.Parallelism,
-		b64.EncodeToString(salt), b64.EncodeToString(key))
+		b64.EncodeToString(salt), b64.EncodeToString(key)), nil
 }
 
 // Verify menghitung ulang hash memakai parameter & salt dari encoded,
 // lalu membandingkan secara constant-time (tidak membocorkan info lewat waktu).
 // Password salah → (false, nil); error hanya untuk hash yang rusak.
-func (h *Hasher) Verify(plain, encoded string) (bool, error) {
-	p, salt, want, err := decode(encoded)
+// Verify memakai semaphore yang sama dengan Hash (biayanya identik).
+func (h *Hasher) Verify(ctx context.Context, plain, encoded string) (bool, error) {
+	p, salt, want, err := decode(encoded) // murah — dilakukan sebelum mengantre
 	if err != nil {
 		return false, err
 	}
-	got := argon2.IDKey([]byte(plain), salt, p.Iterations, p.Memory, p.Parallelism, p.KeyLength)
+	if err := h.acquire(ctx); err != nil {
+		return false, err
+	}
+	defer h.release()
+
+	got := h.idKey([]byte(plain), salt, p.Iterations, p.Memory, p.Parallelism, p.KeyLength)
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
+
+func (h *Hasher) acquire(ctx context.Context) error {
+	// Cek ctx dulu: select memilih acak bila keduanya siap, padahal ctx yang sudah
+	// selesai harus selalu menang (request sudah ditinggal client).
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case h.sem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (h *Hasher) release() { <-h.sem }
 
 func decode(encoded string) (Params, []byte, []byte, error) {
 	// "" | "argon2id" | "v=19" | "m=..,t=..,p=.." | salt | hash

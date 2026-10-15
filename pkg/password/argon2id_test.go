@@ -1,29 +1,47 @@
 package password
 
 import (
+	"context"
 	"errors"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Parameter ringan khusus test agar suite tetap cepat; format & logika identik.
-var fast = NewHasher(Params{Memory: 64, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32})
+var (
+	fastParams = Params{Memory: 64, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32}
+	fast       = NewHasher(fastParams, 0)
+	ctx        = context.Background()
+)
+
+func mustHash(t *testing.T, h *Hasher, pw string) string {
+	t.Helper()
+	enc, err := h.Hash(ctx, pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return enc
+}
 
 func TestHashVerifyRoundTrip(t *testing.T) {
-	h := fast.Hash("Rahasia123")
+	h := mustHash(t, fast, "Rahasia123")
 	if !strings.HasPrefix(h, "$argon2id$v=19$m=64,t=1,p=1$") {
 		t.Fatalf("format PHC tidak sesuai: %s", h)
 	}
-	if ok, err := fast.Verify("Rahasia123", h); err != nil || !ok {
+	if ok, err := fast.Verify(ctx, "Rahasia123", h); err != nil || !ok {
 		t.Fatalf("password benar ditolak: ok=%v err=%v", ok, err)
 	}
-	if ok, err := fast.Verify("rahasia123", h); err != nil || ok {
+	if ok, err := fast.Verify(ctx, "rahasia123", h); err != nil || ok {
 		t.Fatalf("password salah diterima: ok=%v err=%v", ok, err)
 	}
 }
 
 func TestHashUsesRandomSalt(t *testing.T) {
-	a, b := fast.Hash("sama"), fast.Hash("sama")
+	a, b := mustHash(t, fast, "sama"), mustHash(t, fast, "sama")
 	if a == b {
 		t.Fatal("dua hash password yang sama harus berbeda (salt acak)")
 	}
@@ -32,21 +50,21 @@ func TestHashUsesRandomSalt(t *testing.T) {
 // Verify wajib memakai parameter dari hash, bukan dari Hasher — supaya hash lama
 // tetap valid saat DefaultParams dinaikkan.
 func TestVerifyUsesParamsFromHash(t *testing.T) {
-	h := fast.Hash("pw")
-	other := NewHasher(DefaultParams)
-	if ok, err := other.Verify("pw", h); err != nil || !ok {
+	h := mustHash(t, fast, "pw")
+	other := NewHasher(DefaultParams, 1)
+	if ok, err := other.Verify(ctx, "pw", h); err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
 }
 
 func TestDefaultParams(t *testing.T) {
-	if h := NewHasher(DefaultParams).Hash("pw"); !strings.HasPrefix(h, "$argon2id$v=19$m=19456,t=2,p=1$") {
+	if h := mustHash(t, NewHasher(DefaultParams, 1), "pw"); !strings.HasPrefix(h, "$argon2id$v=19$m=19456,t=2,p=1$") {
 		t.Fatalf("h=%s", h)
 	}
 }
 
 func TestVerifyMalformed(t *testing.T) {
-	valid := fast.Hash("pw")
+	valid := mustHash(t, fast, "pw")
 	parts := strings.Split(valid, "$")
 	salt, key := parts[4], parts[5]
 
@@ -65,9 +83,102 @@ func TestVerifyMalformed(t *testing.T) {
 	}
 	for name, enc := range cases {
 		t.Run(name, func(t *testing.T) {
-			if ok, err := fast.Verify("pw", enc); !errors.Is(err, ErrMalformedHash) || ok {
+			if ok, err := fast.Verify(ctx, "pw", enc); !errors.Is(err, ErrMalformedHash) || ok {
 				t.Fatalf("ok=%v err=%v; want ErrMalformedHash", ok, err)
 			}
 		})
+	}
+}
+
+// Kapasitas 1, slot sedang dipakai: panggilan dengan ctx yang sudah dibatalkan
+// harus langsung gagal dengan ctx.Err(), bukan ikut mengantre.
+func TestSemaphore_CanceledContextWhileFull(t *testing.T) {
+	h := NewHasher(fastParams, 1)
+	h.sem <- struct{}{} // slot satu-satunya terisi
+	defer h.release()
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := h.Hash(canceled, "pw"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Hash err = %v; want context.Canceled", err)
+	}
+	enc := "$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2U"
+	if _, err := h.Verify(canceled, "pw", enc); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Verify err = %v; want context.Canceled", err)
+	}
+}
+
+func TestSemaphore_DeadlineWhileQueued(t *testing.T) {
+	h := NewHasher(fastParams, 1)
+	h.sem <- struct{}{}
+	defer h.release()
+
+	short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if _, err := h.Hash(short, "pw"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v; want DeadlineExceeded", err)
+	}
+}
+
+// Ctx yang sudah selesai harus menang walau slot kosong (select Go memilih acak).
+func TestSemaphore_CanceledContextWithFreeSlot(t *testing.T) {
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	for range 50 {
+		if _, err := NewHasher(fastParams, 1).Hash(canceled, "pw"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v; want context.Canceled", err)
+		}
+	}
+}
+
+// 40 goroutine (campuran Hash & Verify) tidak pernah melebihi kapasitas 3 secara bersamaan,
+// dan kapasitasnya benar-benar terpakai penuh (bukan serial).
+func TestSemaphore_NeverExceedsCapacity(t *testing.T) {
+	const capacity, workers = 3, 40
+	h := NewHasher(fastParams, capacity)
+	enc := mustHash(t, h, "pw")
+
+	var active, peak atomic.Int32
+	real := h.idKey
+	h.idKey = func(pw, salt []byte, ti, mem uint32, th uint8, kl uint32) []byte {
+		n := active.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		time.Sleep(5 * time.Millisecond) // tahan slot agar tumpang-tindih benar terjadi
+		active.Add(-1)
+		return real(pw, salt, ti, mem, th, kl)
+	}
+
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Go(func() {
+			var err error
+			if i%2 == 0 {
+				_, err = h.Hash(ctx, "pw")
+			} else {
+				_, err = h.Verify(ctx, "pw", enc)
+			}
+			if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+
+	if got := peak.Load(); got != capacity {
+		t.Fatalf("puncak hashing bersamaan = %d; want tepat %d", got, capacity)
+	}
+	if len(h.sem) != 0 {
+		t.Fatalf("slot bocor: %d masih terisi", len(h.sem))
+	}
+}
+
+func TestNewHasher_DefaultCapacity(t *testing.T) {
+	if got, want := cap(NewHasher(fastParams, 0).sem), runtime.GOMAXPROCS(0); got != want {
+		t.Fatalf("kapasitas default = %d; want GOMAXPROCS %d", got, want)
 	}
 }

@@ -179,3 +179,20 @@ func TestRegisterMerchant_HTTPCallbackAllowedOutsideProduction(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Request yang ditinggal client tidak boleh menyimpan apa pun.
+func TestRegister_ContextCanceledStopsBeforeSaving(t *testing.T) {
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	svc, repo := newTestService(Config{})
+	if _, err := svc.RegisterUser(canceled, RegisterUserInput{Email: "a@b.id", Password: "rahasia123"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("RegisterUser err = %v", err)
+	}
+	if _, err := svc.RegisterMerchant(canceled, validMerchantInput()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("RegisterMerchant err = %v", err)
+	}
+	if len(repo.users) != 0 {
+		t.Fatal("tidak boleh ada user tersimpan")
+	}
+}

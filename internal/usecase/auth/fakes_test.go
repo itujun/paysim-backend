@@ -11,9 +11,15 @@ import (
 )
 
 // fakeHasher: deterministik & instan (Argon2 asli diuji di pkg/password).
+// Meniru kontrak semaphore: ctx yang sudah selesai → ctx.Err().
 type fakeHasher struct{}
 
-func (fakeHasher) Hash(plain string) string { return "hashed:" + plain }
+func (fakeHasher) Hash(ctx context.Context, plain string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return "hashed:" + plain, nil
+}
 
 // fakeUserRepo meniru perilaku penting repository asli: email unik & pengisian ID/timestamp.
 type fakeUserRepo struct {

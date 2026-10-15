@@ -2,13 +2,17 @@
 package auth
 
 import (
+	"context"
+
 	"github.com/itujun/paysim-backend/internal/domain"
 )
 
 // PasswordHasher adalah port ke algoritma hashing (implementasi: pkg/password, Argon2id).
 // Didefinisikan di sini — sisi pemakai — agar test bisa memakai fake yang cepat.
+// Menerima ctx karena hashing dibatasi semaphore: request yang ditinggal client
+// atau melewati deadline berhenti mengantre dan mengembalikan ctx.Err().
 type PasswordHasher interface {
-	Hash(plain string) string
+	Hash(ctx context.Context, plain string) (string, error)
 }
 
 type Config struct {
