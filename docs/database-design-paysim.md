@@ -141,12 +141,12 @@ erDiagram
 |---|---|---|
 | id | UUID PK | `transactions.reference_id` entri `topup` menunjuk kolom ini |
 | wallet_id | UUID NOT NULL FK → wallets | |
-| order_id | TEXT UNIQUE NOT NULL | `order_id` yang dikirim ke Snap API; notifikasi Midtrans dicocokkan lewat kolom ini |
-| amount | NUMERIC(19,2) NOT NULL | CHECK (amount > 0); nominal notifikasi wajib sama dengan kolom ini |
+| order_id | TEXT UNIQUE NOT NULL | `order_id` yang dikirim ke Snap API; notifikasi Midtrans dicocokkan lewat kolom ini. CHECK panjang 1–50 (batas Midtrans) |
+| amount | NUMERIC(19,2) NOT NULL | CHECK (amount > 0 AND amount = trunc(amount)) — rupiah utuh, `gross_amount` IDR Midtrans wajib integer; nominal notifikasi wajib sama dengan kolom ini |
 | status | TEXT NOT NULL DEFAULT 'pending' | pending / success / failed / expired |
 | snap_token | TEXT | nullable — diisi setelah Snap API sukses |
 | redirect_url | TEXT | nullable — untuk melanjutkan pembayaran yang masih pending |
-| settled_at | TIMESTAMPTZ | terisi saat pending → success |
+| settled_at | TIMESTAMPTZ | terisi saat pending → success; `chk_topups_settled_at`: terisi ⇔ status `success` |
 
 *Aturan idempotensi:* credit wallet hanya terjadi pada transisi `pending → success`, dalam SATU transaksi dengan `SELECT ... FOR UPDATE` baris `topups` + lock wallet + insert ledger. Notifikasi duplikat menemukan status sudah `success` → no-op (tetap 200 ke Midtrans).
 
@@ -264,15 +264,16 @@ CREATE INDEX idx_refresh_tokens_family_id ON refresh_tokens(family_id);
 CREATE TABLE topups (
     id UUID PRIMARY KEY DEFAULT uuidv7(),
     wallet_id UUID NOT NULL REFERENCES wallets(id),
-    order_id TEXT NOT NULL UNIQUE, -- dikirim ke Midtrans Snap; kunci lookup notifikasi webhook
-    amount NUMERIC(19,2) NOT NULL CHECK (amount > 0),
+    order_id TEXT NOT NULL UNIQUE CHECK (char_length(order_id) BETWEEN 1 AND 50), -- dikirim ke Midtrans Snap; kunci lookup notifikasi webhook
+    amount NUMERIC(19,2) NOT NULL CHECK (amount > 0 AND amount = trunc(amount)), -- rupiah utuh (gross_amount IDR wajib integer)
     status TEXT NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'success', 'failed', 'expired')),
     snap_token TEXT,   -- nullable, diisi setelah Snap API sukses
     redirect_url TEXT, -- nullable, untuk melanjutkan pembayaran pending
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    settled_at TIMESTAMPTZ -- terisi saat status pending → success (bersamaan dengan credit wallet)
+    settled_at TIMESTAMPTZ, -- terisi saat status pending → success (bersamaan dengan credit wallet)
+    CONSTRAINT chk_topups_settled_at CHECK ((status = 'success') = (settled_at IS NOT NULL))
 );
 CREATE INDEX idx_topups_wallet_id ON topups(wallet_id, created_at DESC);
 
@@ -406,7 +407,7 @@ Mengikuti dependency foreign key, sesuai konvensi `golang-migrate`. Migrasi yang
 4. `000004_create_refresh_tokens` ✅
 5. `000005_add_users_email_lower_check` ✅ — sisipan T1.2 (bukan bagian rencana awal)
 6. `000006_create_transactions` ✅ — T1.8, sebelum `payment_requests`: kolom `payment_request_id` sementara tanpa FK
-7. `000007_create_topups` — sebelum T1.13; gerbang idempotensi webhook Midtrans (sisipan, bukan bagian rencana awal)
+7. `000007_create_topups` ✅ — sebelum T1.13; gerbang idempotensi webhook Midtrans (sisipan, bukan bagian rencana awal)
 8. `000008_create_payment_requests` — wajib sekaligus `ALTER TABLE transactions ADD CONSTRAINT fk_transactions_payment_request FOREIGN KEY (payment_request_id) REFERENCES payment_requests(id)`
 9. `000009_create_refunds`
 10. `000010_create_webhook_logs`

@@ -2,7 +2,7 @@
 
 *Jembatan antar sesi. Baca di awal sesi, perbarui di commit yang sama dengan task yang diselesaikan. Ringkas: posisi, keputusan + alasan, isu terbuka. Detail perubahan ada di `git log --grep "T<id>"`.*
 
-**Terakhir diperbarui:** 2026-10-16 · **Posisi:** Fase 1 — Auth & RBAC (T1.1–T1.7), fondasi wallet/ledger (T1.8), get balance (T1.9), transfer P2P (T1.10), test konkurensi transfer (T1.11), setup Midtrans (T1.12) selesai → berikutnya migrasi `000007_create_topups` + T1.13 (top-up)
+**Terakhir diperbarui:** 2026-10-16 · **Posisi:** Fase 1 — Auth & RBAC (T1.1–T1.7), fondasi wallet/ledger (T1.8), get balance (T1.9), transfer P2P (T1.10), test konkurensi transfer (T1.11), setup Midtrans (T1.12), migrasi `000007_create_topups` selesai → berikutnya T1.13 (top-up)
 
 ## Status Task
 
@@ -117,6 +117,7 @@
 | Skenario T1.11: (1) N goroutine dari satu pengirim — 100/7, 50/9 sisa 5.00, 60/60: jumlah sukses = saldo/nominal, sisanya hanya `ErrInsufficientBalance`, saldo ≥ 0, total uang tetap, `balance_after` ledger membentuk deret `start − k·amt` (bukti serial); (2) A→B ∥ B→A dan cincin A→B→C→A, 40 per arah, nominal beda per arah — semua sukses, saldo akhir tepat; (3) saldo tipis dua arah — total tetap, 2 entri per sukses. Barrier `close(start)` untuk kontensi maksimal; batas 30 dtk → gagal "kemungkinan deadlock" alih-alih menggantung | Memenuhi AC US2.4 + NFR testability. Mutation test: debit dari saldo basi (≈ tanpa `FOR UPDATE`), `WithinTx` tanpa mutex, lock per wallet terpisah → semua tertangkap. Stabil 20× `-race` |
 | Penerima transfer dikenali lewat **wallet ID yang ditampilkan di dashboard penerima** (copy/QR), bukan lookup email | Konsisten dengan anti-enumerasi; analogi nomor rekening. Dipakai di T3.3/T3.5 |
 | **T2.5 (Idempotency-Key) dimajukan**: dikerjakan setelah T1.18, sebelum Fase 3 | Transfer belum aman di-retry; frontend tidak boleh dibangun di atas endpoint yang double-spend |
+| Migrasi `000007_create_topups` ✅: selain skema rencana, ditambah CHECK `char_length(order_id) BETWEEN 1 AND 50` (batas Midtrans), `amount = trunc(amount)` (rupiah utuh), dan `chk_topups_settled_at` (`settled_at` terisi ⇔ `success`). `domain.TopupStatus` dicocokkan ke CHECK lewat `schema_test.go`. Diuji di Postgres lokal: up/down/up + 12 kasus constraint | Defense in depth untuk aturan Midtrans & invarian settle, berlaku juga untuk SQL manual/seed |
 | Tabel `topups` = migrasi `000007`; `payment_requests` → `000008`, `refunds` → `000009`, `webhook_logs` → `000010` | Gerbang idempotensi webhook Midtrans. Komentar di `000006` & database-design Bagian 7 ikut diperbarui |
 | T1.16 di balik env `ENABLE_SIMULATED_TOPUP` (default `false` di production) | Endpoint menambah saldo tanpa pembayaran; hanya cadangan demo. Wajib masuk `routePolicy` + rate limit |
 | Smoke test T1.12: `POST app.sandbox.midtrans.com/snap/v1/transactions` (Basic Auth `ServerKey:`) → `201 {token, redirect_url}`. **Get Status API membalas HTTP 200 walau transaksi tidak ada** — status asli di body (`"status_code":"404"`) | Klien `external/midtrans` (T1.13) wajib memeriksa `status_code` di body, bukan hanya status HTTP |
@@ -132,24 +133,7 @@
 - [ ] Race logout/logout-all vs `Rotate` (READ COMMITTED): successor token yang di-INSERT konkuren bisa lolos pencabutan family (UPDATE logout menunggu lock baris lama, lalu hanya mengecek ulang baris itu — successor tidak ada di snapshot-nya). Dampak sempit: klien sah tetap menghapus cookie dari respons logout. Uji di T1.18; opsi fix: `FOR UPDATE` baris `users` di kedua jalur (serialisasi per user)
 - [ ] Pembersihan berkala `refresh_tokens` yang expired/revoked (tabel terus bertambah tiap rotasi) — kandidat job di worker Fase 2
 - [ ] **Fase 2 (migrasi `payment_requests`)** — wajib `ALTER TABLE transactions ADD CONSTRAINT fk_transactions_payment_request FOREIGN KEY (payment_request_id) REFERENCES payment_requests(id)`
-- [ ] **Migrasi `000007_create_topups` (sebelum T1.13)** — gerbang idempotensi webhook Midtrans: notifikasi duplikat tidak boleh meng-credit dua kali; `transactions.reference_id` entri `topup` menunjuk `topups.id`. Skema (juga di database-design Bagian 3/4):
-  ```sql
-  CREATE TABLE topups (
-      id UUID PRIMARY KEY DEFAULT uuidv7(),
-      wallet_id UUID NOT NULL REFERENCES wallets(id),
-      order_id TEXT NOT NULL UNIQUE, -- dikirim ke Midtrans Snap; kunci lookup notifikasi webhook
-      amount NUMERIC(19,2) NOT NULL CHECK (amount > 0),
-      status TEXT NOT NULL DEFAULT 'pending'
-          CHECK (status IN ('pending', 'success', 'failed', 'expired')),
-      snap_token TEXT,   -- nullable, diisi setelah Snap API sukses
-      redirect_url TEXT, -- nullable, untuk melanjutkan pembayaran pending
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      settled_at TIMESTAMPTZ -- terisi saat status pending → success (bersamaan dengan credit wallet)
-  );
-  CREATE INDEX idx_topups_wallet_id ON topups(wallet_id, created_at DESC);
-  ```
-  `snap_token`/`redirect_url` diisi setelah Snap API sukses (T1.13); I/O ke Midtrans di luar tx — baris `topups` dibuat dulu (`pending`), lalu di-UPDATE dengan hasil Snap.
+- [ ] **Top-up Midtrans (T1.13–T1.15)** — tabel `topups` sudah ada (migrasi `000007`, lihat baris keputusan). `transactions.reference_id` entri `topup` menunjuk `topups.id`. I/O ke Midtrans di luar tx — baris `topups` dibuat dulu (`pending`), lalu di-UPDATE dengan `snap_token`/`redirect_url` hasil Snap.
 
   **Aturan webhook Midtrans (T1.14/T1.15):**
   - **Signature** = `SHA512(order_id + status_code + gross_amount + ServerKey)`, `gross_amount` dipakai sebagai **STRING mentah dari payload** (format `"10000.00"`, jangan lewat `domain.Money`); bandingkan dengan `subtle.ConstantTimeCompare`. Signature salah → tolak sebelum menyentuh DB.
@@ -158,7 +142,6 @@
   - Pemetaan `transaction_status`: `settlement`, atau `capture` dengan `fraud_status = "accept"` → credit (`success`); `pending` → tidak mengubah apa pun; `deny`/`cancel`/`failure` → `failed`; `expire` → `expired`.
   - Credit hanya pada transisi `pending → success` dalam SATU tx: `SELECT ... FOR UPDATE` baris `topups` (by `order_id`) → cek status & `amount` → `LockByIDs` wallet → `Credit` → `UpdateBalance` → insert ledger `topup` (`reference_id = topups.id`) → `UPDATE topups SET status='success', settled_at=now()`.
   - **Notifikasi duplikat atau status sudah bukan `pending` → no-op, tetap 200** (Midtrans berhenti retry).
-  - `CHECK` status dicocokkan dengan konstanta domain lewat `schema_test.go`.
 - [ ] **T1.18** — jalankan `repotest.RunWalletRepoContract` **dan** `wallettest.RunTransferConcurrency` ke `postgres.TxManager` + `WalletReader` (testcontainers); fixture butuh seed user+wallet, query ledger per wallet, dan `SetOwnerActive` (UPDATE `users.is_active`). Sudah dicoba manual di Postgres lokal T1.10: 50 transfer serentak dari saldo 70.000 @10.000 → 7×201 + 43×422, saldo 0; 100 transfer X↔Y bolak-balik → semua 201, tanpa deadlock
 - [ ] Integration test `Rotate` + `FOR UPDATE` di Postgres asli (sekarang terverifikasi e2e manual + fake di unit test) — T1.18 testcontainers
 - [ ] **Frontend — dua bentuk response dibungkus di SATU tempat** (`lib/api-client.ts`): `apiGet<T>` dkk. selalu unwrap `{ data, meta? }` untuk endpoint resource; `authPost<T>` terpisah tanpa unwrap, hanya dipakai `features/auth/api.ts`. `features/*/api.ts` lain tidak boleh tahu soal envelope. Single-flight refresh + penanganan 401 juga di `request()` yang sama. Uang selalu string desimal → tampilkan via `Intl.NumberFormat`, jangan `parseFloat` untuk aritmetika. **Input** uang juga wajib string (`"amount": "25000.50"`) — number JSON ditolak 400 (`POST /api/wallet/transfer` memakai `apiPost` yang ikut unwrap `{data}`)
