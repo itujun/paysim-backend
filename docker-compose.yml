@@ -61,6 +61,8 @@ services:
       # Host = nama service compose, bukan localhost
       DATABASE_URL: postgres://${POSTGRES_USER:-paysim}:${POSTGRES_PASSWORD:-paysim}@postgres:5432/${POSTGRES_DB:-paysim}?sslmode=disable
       REDIS_URL: redis://redis:6379/0
+      # Compose langsung gagal (bukan app yang crash) jika belum diisi di .env
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET wajib diisi di .env (openssl rand -base64 48)}
     ports:
       - "${HTTP_PORT:-8080}:8080"
     depends_on:

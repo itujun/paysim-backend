@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,3 +21,9 @@ type RefreshToken struct {
 }
 
 func (t RefreshToken) IsExpired(now time.Time) bool { return !now.Before(t.ExpiresAt) }
+
+// RefreshTokenRepository menyimpan refresh token (hanya hash-nya).
+type RefreshTokenRepository interface {
+	// Create menyimpan token baru; mengisi ID & CreatedAt pada t.
+	Create(ctx context.Context, t *RefreshToken) error
+}

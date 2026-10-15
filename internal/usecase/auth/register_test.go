@@ -5,18 +5,51 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/itujun/paysim-backend/internal/domain"
 	"github.com/itujun/paysim-backend/pkg/randtoken"
 )
 
-func newTestService(cfg Config) (*Service, *fakeUserRepo) {
-	repo := newFakeUserRepo()
-	return NewService(repo, fakeHasher{}, cfg), repo
+// testEnv mengumpulkan service beserta semua fake-nya agar test bisa memeriksa efek samping.
+type testEnv struct {
+	svc     *Service
+	users   *fakeUserRepo
+	refresh *fakeRefreshRepo
+	hasher  *fakeHasher
+}
+
+var (
+	testNow       = time.Date(2026, 10, 15, 9, 0, 0, 0, time.UTC)
+	testAccessExp = testNow.Add(15 * time.Minute)
+)
+
+const testRefreshTTL = 7 * 24 * time.Hour
+
+func newEnv(t *testing.T, cfg Config) *testEnv {
+	t.Helper()
+	cfg.RefreshTTL = testRefreshTTL
+	e := &testEnv{users: newFakeUserRepo(), refresh: &fakeRefreshRepo{}, hasher: &fakeHasher{}}
+	svc, err := NewService(Deps{
+		Users: e.users, RefreshTokens: e.refresh, Hasher: e.hasher, Tokens: fakeTokenIssuer{exp: testAccessExp},
+	}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.now = func() time.Time { return testNow }
+	e.svc = svc
+	return e
+}
+
+// newTestService: pintasan untuk test register yang hanya butuh repo user.
+func newTestService(t *testing.T, cfg Config) (*Service, *fakeUserRepo) {
+	t.Helper()
+	e := newEnv(t, cfg)
+	return e.svc, e.users
 }
 
 func TestRegisterUser_Success(t *testing.T) {
-	svc, repo := newTestService(Config{})
+	svc, repo := newTestService(t, Config{})
 
 	u, err := svc.RegisterUser(context.Background(), RegisterUserInput{Email: "  Budi@Mail.COM ", Password: "rahasia123"})
 	if err != nil {
@@ -34,7 +67,7 @@ func TestRegisterUser_Success(t *testing.T) {
 }
 
 func TestRegisterUser_DuplicateEmailCaseInsensitive(t *testing.T) {
-	svc, _ := newTestService(Config{})
+	svc, _ := newTestService(t, Config{})
 	ctx := context.Background()
 
 	if _, err := svc.RegisterUser(ctx, RegisterUserInput{Email: "budi@mail.com", Password: "rahasia123"}); err != nil {
@@ -62,7 +95,7 @@ func TestRegisterUser_Validation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			svc, repo := newTestService(Config{})
+			svc, repo := newTestService(t, Config{})
 			_, err := svc.RegisterUser(context.Background(), RegisterUserInput{Email: tc.email, Password: tc.password})
 
 			var ve *ValidationError
@@ -77,7 +110,7 @@ func TestRegisterUser_Validation(t *testing.T) {
 }
 
 func TestRegisterUser_PasswordLengthCountsRunes(t *testing.T) {
-	svc, _ := newTestService(Config{})
+	svc, _ := newTestService(t, Config{})
 	// 8 rune tapi 16 byte — harus lolos (batas dihitung per karakter, bukan byte).
 	if _, err := svc.RegisterUser(context.Background(), RegisterUserInput{Email: "a@b.id", Password: "ééééééé1"}); err != nil {
 		t.Fatal(err)
@@ -85,7 +118,7 @@ func TestRegisterUser_PasswordLengthCountsRunes(t *testing.T) {
 }
 
 func TestRegisterUser_RepositoryErrorPropagates(t *testing.T) {
-	svc, repo := newTestService(Config{})
+	svc, repo := newTestService(t, Config{})
 	repo.err = errors.New("db down")
 	if _, err := svc.RegisterUser(context.Background(), RegisterUserInput{Email: "a@b.id", Password: "rahasia123"}); !errors.Is(err, repo.err) {
 		t.Fatalf("err = %v", err)
@@ -102,7 +135,7 @@ func validMerchantInput() RegisterMerchantInput {
 }
 
 func TestRegisterMerchant_Success(t *testing.T) {
-	svc, repo := newTestService(Config{RequireHTTPSCallback: true})
+	svc, repo := newTestService(t, Config{RequireHTTPSCallback: true})
 
 	res, err := svc.RegisterMerchant(context.Background(), validMerchantInput())
 	if err != nil {
@@ -125,7 +158,7 @@ func TestRegisterMerchant_Success(t *testing.T) {
 }
 
 func TestRegisterMerchant_APIKeyUnique(t *testing.T) {
-	svc, _ := newTestService(Config{})
+	svc, _ := newTestService(t, Config{})
 	ctx := context.Background()
 	a, b := validMerchantInput(), validMerchantInput()
 	b.Email = "lain@mail.com"
@@ -155,7 +188,7 @@ func TestRegisterMerchant_Validation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			svc, repo := newTestService(tc.cfg)
+			svc, repo := newTestService(t, tc.cfg)
 			in := validMerchantInput()
 			tc.mutate(&in)
 
@@ -172,7 +205,7 @@ func TestRegisterMerchant_Validation(t *testing.T) {
 }
 
 func TestRegisterMerchant_HTTPCallbackAllowedOutsideProduction(t *testing.T) {
-	svc, _ := newTestService(Config{RequireHTTPSCallback: false})
+	svc, _ := newTestService(t, Config{RequireHTTPSCallback: false})
 	in := validMerchantInput()
 	in.CallbackURL = "http://localhost:9000/webhook"
 	if _, err := svc.RegisterMerchant(context.Background(), in); err != nil {
@@ -185,7 +218,7 @@ func TestRegister_ContextCanceledStopsBeforeSaving(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	svc, repo := newTestService(Config{})
+	svc, repo := newTestService(t, Config{})
 	if _, err := svc.RegisterUser(canceled, RegisterUserInput{Email: "a@b.id", Password: "rahasia123"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("RegisterUser err = %v", err)
 	}

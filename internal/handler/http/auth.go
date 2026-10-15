@@ -18,17 +18,52 @@ import (
 type AuthService interface {
 	RegisterUser(ctx context.Context, in auth.RegisterUserInput) (*domain.User, error)
 	RegisterMerchant(ctx context.Context, in auth.RegisterMerchantInput) (*auth.RegisterMerchantResult, error)
+	Login(ctx context.Context, in auth.LoginInput) (*auth.LoginResult, error)
 }
 
-type AuthHandler struct{ svc AuthService }
+// CookieConfig mengatur atribut cookie refresh token yang bergantung environment.
+type CookieConfig struct {
+	Secure bool // true = cookie hanya dikirim lewat HTTPS (semua env kecuali development)
+}
 
-func NewAuthHandler(svc AuthService) *AuthHandler { return &AuthHandler{svc: svc} }
+type AuthHandler struct {
+	svc    AuthService
+	cookie CookieConfig
+}
+
+func NewAuthHandler(svc AuthService, cookie CookieConfig) *AuthHandler {
+	return &AuthHandler{svc: svc, cookie: cookie}
+}
+
+// Cookie refresh token:
+//   - HttpOnly: tidak bisa dibaca JavaScript → aman dari pencurian via XSS.
+//   - SameSite=Strict: tidak ikut terkirim dari situs lain → menutup CSRF.
+//   - Path=/api/auth: hanya terkirim ke endpoint auth (refresh/logout), tidak ke setiap request API.
+const (
+	refreshCookieName = "paysim_refresh"
+	refreshCookiePath = "/api/auth"
+)
 
 // ---- DTO request/response ----
 
 type registerUserRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
+}
+
+type loginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+// loginResponse mengikuti bentuk respons OAuth2 (token_type, expires_in) agar familiar bagi client.
+// Refresh token TIDAK ada di body — hanya di cookie httpOnly.
+type loginResponse struct {
+	AccessToken string       `json:"access_token"`
+	TokenType   string       `json:"token_type"`
+	ExpiresIn   int          `json:"expires_in"` // detik
+	ExpiresAt   time.Time    `json:"expires_at"`
+	User        userResponse `json:"user"`
 }
 
 type registerMerchantRequest struct {
@@ -111,6 +146,43 @@ func (h *AuthHandler) RegisterMerchant(c *gin.Context) {
 	})
 }
 
+// Login godoc: POST /api/auth/login
+func (h *AuthHandler) Login(c *gin.Context) {
+	var req loginRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	res, err := h.svc.Login(c.Request.Context(), auth.LoginInput{Email: req.Email, Password: req.Password})
+	if err != nil {
+		writeAuthError(c, err)
+		return
+	}
+
+	h.setRefreshCookie(c, res.RefreshToken, res.RefreshExpiresAt)
+	c.Header("Cache-Control", "no-store") // response berisi token
+	c.JSON(http.StatusOK, loginResponse{
+		AccessToken: res.AccessToken,
+		TokenType:   "Bearer",
+		ExpiresIn:   int(time.Until(res.AccessExpiresAt).Round(time.Second).Seconds()),
+		ExpiresAt:   res.AccessExpiresAt.UTC(),
+		User:        toUserResponse(res.User),
+	})
+}
+
+func (h *AuthHandler) setRefreshCookie(c *gin.Context, token string, expiresAt time.Time) {
+	//nolint:gosec // G124: Secure sengaja dinamis (false hanya di APP_ENV=development, tanpa TLS); HttpOnly & SameSite selalu aman
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     refreshCookieName,
+		Value:    token,
+		Path:     refreshCookiePath,
+		Expires:  expiresAt.UTC(),
+		MaxAge:   int(time.Until(expiresAt).Seconds()),
+		HttpOnly: true,
+		Secure:   h.cookie.Secure,
+		SameSite: http.SameSiteStrictMode,
+	})
+}
+
 // writeAuthError memetakan error usecase/domain ke HTTP. Error context (client batal /
 // antrean hashing lewat deadline) → 499/503, bukan 500. Error tak dikenal → 500,
 // detailnya dicatat ke log (via c.Error) tapi tidak dibocorkan ke client.
@@ -121,6 +193,10 @@ func writeAuthError(c *gin.Context, err error) {
 		response.Error(c, http.StatusBadRequest, response.CodeValidation, ve.Error())
 	case errors.Is(err, domain.ErrEmailAlreadyExists):
 		response.Error(c, http.StatusConflict, response.CodeEmailAlreadyExists, "Email sudah terdaftar")
+	case errors.Is(err, auth.ErrInvalidCredentials):
+		response.Error(c, http.StatusUnauthorized, response.CodeInvalidCredentials, "Email atau password salah")
+	case errors.Is(err, auth.ErrAccountInactive):
+		response.Error(c, http.StatusForbidden, response.CodeAccountInactive, "Akun dinonaktifkan")
 	case response.ContextError(c, err):
 	default:
 		_ = c.Error(err)

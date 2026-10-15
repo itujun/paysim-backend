@@ -25,6 +25,9 @@ const (
 	// 409 = konflik state; jenis konfliknya dibedakan lewat code.
 	// TODO(T4.2): rate limit /auth/register & /auth/login — 409 ini membuka celah enumerasi email.
 	CodeEmailAlreadyExists = "EMAIL_ALREADY_EXISTS"
+
+	CodeInvalidCredentials = "INVALID_CREDENTIALS" //nolint:gosec // G101: kode error, bukan kredensial
+	CodeAccountInactive    = "ACCOUNT_INACTIVE"
 )
 
 // StatusClientClosedRequest (499, konvensi nginx): client memutus koneksi sebelum

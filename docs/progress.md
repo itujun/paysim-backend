@@ -2,7 +2,7 @@
 
 *Jembatan antar sesi. Baca di awal sesi, perbarui di commit yang sama dengan task yang diselesaikan. Ringkas: posisi, keputusan + alasan, isu terbuka. Detail perubahan ada di `git log --grep "T<id>"`.*
 
-**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — T1.2 selesai → berikutnya T1.3 (login)
+**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — T1.3 selesai → berikutnya T1.4 (refresh token rotation)
 
 ## Status Task
 
@@ -27,8 +27,8 @@
 | ID | Task | Status | Commit |
 |---|---|---|---|
 | T1.1 | Domain `User` + `Merchant` (+ `RefreshToken`, `Money`), migrasi `000004`, sqlc | ✅ | `052a5e5` |
-| T1.2 | Register user & merchant (Argon2id) — `POST /api/auth/register`, `/register/merchant` | ✅ | `b562294` + hardening |
-| T1.3 | Login (access + refresh token) | ⏳ | — |
+| T1.2 | Register user & merchant (Argon2id) — `POST /api/auth/register`, `/register/merchant` | ✅ | `b562294`, `7659829` |
+| T1.3 | Login (access + refresh token) — `POST /api/auth/login` + middleware timeout request | ✅ | — |
 | T1.4 | Refresh token rotation | ⏳ | — |
 | T1.5 | Middleware JWT + RBAC | ⏳ | — |
 | T1.6 | Logout | ⏳ | — |
@@ -42,7 +42,7 @@
 |---|---|
 | Tabel `wallets` ikut di T0.5 (task hanya sebut users + merchants) | Menjaga penomoran migrasi `000001`–`000003` sesuai urutan di database-design Bagian 7 |
 | Semua route di bawah `/api/...`; health = `/api/health/live` & `/api/health/ready` | Caddy meneruskan `/api/*` tanpa strip prefix. `live` = proses hidup, `ready` = DB & Redis terjangkau (503 jika tidak) |
-| Env var wajib ditambah per fase (sekarang hanya `DATABASE_URL`, `REDIS_URL`) | Tidak memaksa isi secret palsu sebelum fiturnya ada. Tambahkan `JWT_SECRET` di T1.3, Midtrans di T1.13, `WEBHOOK_HMAC_SECRET` di T2.6 — sekaligus ke `.env.example` |
+| Env var wajib ditambah per fase (sekarang `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`) | Tidak memaksa isi secret palsu sebelum fiturnya ada. `JWT_SECRET` ✅ T1.3 (compose gagal cepat via `${JWT_SECRET:?}`), Midtrans di T1.13, `WEBHOOK_HMAC_SECRET` di T2.6 — sekaligus ke `.env.example` |
 | Go 1.26.5 (`go.mod`, Dockerfile `golang:1.26-alpine`, CI via `go-version-file`) | Versi yang terpasang lokal. `CLAUDE.md` menyebut 1.27.x — belum disamakan |
 | Linter `misspell` dimatikan | Kamus bahasa Inggris, menandai komentar berbahasa Indonesia |
 | zap `DisableStacktrace = true` | Stack trace otomatis di log 4xx hanya noise; panic tetap pakai `zap.Stack` di `middleware.Recovery` |
@@ -62,13 +62,17 @@
 | CHECK `email = lower(email)` di DB (migrasi `000005`), selain normalisasi di usecase | Defense in depth: UNIQUE case-sensitive jadi efektif case-insensitive untuk semua jalur insert (seed, SQL manual). Migrasi yang sudah applied tidak diedit → rencana nomor migrasi berikutnya bergeser +1 |
 | Hashing Argon2id dibatasi semaphore (`password.NewHasher(params, n)`, default `GOMAXPROCS(0)`), dipakai bersama Hash & Verify | Tanpa batas, N request serentak = N × 19 MiB RAM (vektor DoS). `GOMAXPROCS` bukan `NumCPU` karena sejak Go 1.25 mengikuti limit CPU container |
 | Error context → `499 CLIENT_CLOSED_REQUEST` (Canceled) / `503 SERVICE_UNAVAILABLE` + `Retry-After` (DeadlineExceeded) via `response.ContextError` | Bukan kesalahan server → tidak dicatat sebagai 500/ERROR di log |
+| Refresh token di cookie `paysim_refresh` (`HttpOnly; SameSite=Strict; Path=/api/auth`), `Secure` aktif kecuali `APP_ENV=development` (`AppConfig.SecureCookies`) | Tidak terbaca JS (XSS), tidak ikut request lintas situs (CSRF), hanya terkirim ke endpoint auth. Dev lokal tanpa TLS. Tanpa prefix `__Host-` karena mewajibkan `Path=/` |
+| Access token `pkg/accesstoken`: HS256 di-pin, klaim `sub/role/iss/aud(paysim-api)/iat/exp/jti`, leeway 30 dtk; body login berbentuk OAuth2 (`token_type`, `expires_in`) | Pin algoritma menolak `alg:none` & alg confusion; `aud` mencegah token dipakai lintas layanan; `jti` untuk audit/denylist kelak |
+| Login: email tak terdaftar tetap menjalankan Argon2 terhadap `dummyHash` (dibuat saat startup dengan hasher yang sama) | Anti user-enumeration via timing. Terukur e2e: selisih median 0,7 ms (noise p10–p90 ≈ 13 ms) |
+| Status `is_active` dicek SETELAH password benar | Orang tanpa password tidak bisa tahu akun mana yang dinonaktifkan |
+| Middleware `Timeout` (`HTTP_REQUEST_TIMEOUT`, default 10s, wajib < `HTTP_WRITE_TIMEOUT`) hanya memasang deadline ctx, tidak menulis response | `WriteTimeout` tidak membatalkan ctx; tanpa deadline antrean semaphore & query DB tak berujung. Tidak menulis response sendiri → tidak ada race tulis ResponseWriter |
 | Helper error di `internal/handler/http/response` | Format `{ "error": { code, message } }` dipakai handler & middleware dari satu tempat |
 
 ## Isu Terbuka
 
 - [ ] **T2.7** — Proteksi SSRF di level koneksi untuk HTTP client webhook: `net.Dialer.Control` menolak IP loopback/private/link-local/unspecified **setelah** DNS resolve (tahan DNS rebinding), dan `CheckRedirect` mengembalikan `http.ErrUseLastResponse` (redirect tidak diikuti)
 - [ ] **WAJIB sebelum deploy (T4.6):** rate limit `/auth/register` & `/auth/login` (T4.2) — 409 `EMAIL_ALREADY_EXISTS` membuka celah enumerasi email, dan login adalah target brute-force
-- [ ] Request belum punya deadline (`http.Server.WriteTimeout` tidak membatalkan `ctx` request) → antrean semaphore hashing hanya berhenti saat client putus, jalur 503 belum bisa terpicu. Usulan: middleware timeout yang memasang `context.WithTimeout` per request
 - [ ] Repo frontend butuh CI (lint → typecheck → build) dan README sendiri
 - [ ] Log internal go-redis masih lewat `log` bawaan Go, belum zap (Fase 4 / T4.4)
 - [ ] Samakan versi Go antara `CLAUDE.md` (1.27.x) dan proyek (1.26.5)

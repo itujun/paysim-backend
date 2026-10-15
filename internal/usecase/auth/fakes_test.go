@@ -12,13 +12,47 @@ import (
 
 // fakeHasher: deterministik & instan (Argon2 asli diuji di pkg/password).
 // Meniru kontrak semaphore: ctx yang sudah selesai → ctx.Err().
-type fakeHasher struct{}
+// verified mencatat hash apa saja yang di-Verify (untuk membuktikan dummy hash dipakai).
+type fakeHasher struct {
+	mu       sync.Mutex
+	verified []string
+}
 
-func (fakeHasher) Hash(ctx context.Context, plain string) (string, error) {
+func (*fakeHasher) Hash(ctx context.Context, plain string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	return "hashed:" + plain, nil
+}
+
+func (h *fakeHasher) Verify(ctx context.Context, plain, encoded string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.verified = append(h.verified, encoded)
+	return encoded == "hashed:"+plain, nil
+}
+
+// fakeTokenIssuer menghasilkan token yang mudah diperiksa: "access:<userID>:<role>".
+type fakeTokenIssuer struct{ exp time.Time }
+
+func (f fakeTokenIssuer) Issue(userID uuid.UUID, role string) (string, time.Time, error) {
+	return "access:" + userID.String() + ":" + role, f.exp, nil
+}
+
+type fakeRefreshRepo struct {
+	mu     sync.Mutex
+	tokens []domain.RefreshToken
+}
+
+func (r *fakeRefreshRepo) Create(_ context.Context, t *domain.RefreshToken) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t.ID, t.CreatedAt = uuid.Must(uuid.NewV7()), time.Now()
+	r.tokens = append(r.tokens, *t)
+	return nil
 }
 
 // fakeUserRepo meniru perilaku penting repository asli: email unik & pengisian ID/timestamp.

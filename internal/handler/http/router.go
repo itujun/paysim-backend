@@ -3,6 +3,7 @@ package http
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -12,9 +13,10 @@ import (
 )
 
 type RouterDeps struct {
-	Logger *zap.Logger
-	Health *HealthHandler
-	Auth   *AuthHandler
+	Logger         *zap.Logger
+	RequestTimeout time.Duration // 0 = tanpa deadline (dipakai di test)
+	Health         *HealthHandler
+	Auth           *AuthHandler
 }
 
 // NewRouter merakit middleware global dan seluruh route API.
@@ -27,6 +29,9 @@ func NewRouter(d RouterDeps) *gin.Engine {
 		middleware.Logger(d.Logger),
 		middleware.Recovery(d.Logger),
 	)
+	if d.RequestTimeout > 0 {
+		r.Use(middleware.Timeout(d.RequestTimeout))
+	}
 
 	r.NoRoute(func(c *gin.Context) {
 		response.Error(c, http.StatusNotFound, response.CodeNotFound, "Endpoint tidak ditemukan")
@@ -45,6 +50,7 @@ func NewRouter(d RouterDeps) *gin.Engine {
 	{
 		authGroup.POST("/register", d.Auth.RegisterUser)
 		authGroup.POST("/register/merchant", d.Auth.RegisterMerchant)
+		authGroup.POST("/login", d.Auth.Login)
 	}
 
 	return r

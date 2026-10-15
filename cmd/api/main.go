@@ -17,6 +17,7 @@ import (
 	"github.com/itujun/paysim-backend/internal/repository/postgres"
 	"github.com/itujun/paysim-backend/internal/repository/redis"
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
+	"github.com/itujun/paysim-backend/pkg/accesstoken"
 	"github.com/itujun/paysim-backend/pkg/logger"
 	"github.com/itujun/paysim-backend/pkg/password"
 )
@@ -57,21 +58,30 @@ func run() error {
 	defer func() { _ = rdb.Close() }()
 
 	// Wiring dependency: repository → usecase → handler (arah dependency ke dalam).
-	userRepo := postgres.NewUserRepository(pool)
-	authSvc := auth.NewService(userRepo, password.NewHasher(password.DefaultParams, 0), auth.Config{
+	authSvc, err := auth.NewService(auth.Deps{
+		Users:         postgres.NewUserRepository(pool),
+		RefreshTokens: postgres.NewRefreshTokenRepository(pool),
+		Hasher:        password.NewHasher(password.DefaultParams, 0),
+		Tokens:        accesstoken.NewManager(cfg.Auth.JWTSecret, cfg.Auth.JWTIssuer, cfg.Auth.AccessTTL),
+	}, auth.Config{
 		RequireHTTPSCallback: cfg.App.IsProduction(),
+		RefreshTTL:           cfg.Auth.RefreshTTL,
 	})
+	if err != nil {
+		return err
+	}
 
 	if cfg.App.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	router := httphandler.NewRouter(httphandler.RouterDeps{
-		Logger: log,
+		Logger:         log,
+		RequestTimeout: cfg.HTTP.RequestTimeout,
 		Health: httphandler.NewHealthHandler(map[string]httphandler.Pinger{
 			"postgres": pool,
 			"redis":    rdb,
 		}),
-		Auth: httphandler.NewAuthHandler(authSvc),
+		Auth: httphandler.NewAuthHandler(authSvc, httphandler.CookieConfig{Secure: cfg.App.SecureCookies()}),
 	})
 
 	srv := &http.Server{
