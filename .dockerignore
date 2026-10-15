@@ -1,0 +1,13 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+docs
+bin
+tmp
+*.md
+*.test
+*.out
+coverage.txt
+docker-compose*.yml

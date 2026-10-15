@@ -1,0 +1,72 @@
+# Dev lokal. Infra saja:  docker compose up -d postgres redis
+#           Full stack:   docker compose up -d --build
+name: paysim
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-paysim}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-paysim}
+      POSTGRES_DB: ${POSTGRES_DB:-paysim}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # PG18 image: mount di /var/lib/postgresql (bukan .../data) agar pg_upgrade lancar
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    image: migrate/migrate:v4.18.3
+    volumes:
+      - ./db/migrations:/migrations:ro
+    command:
+      - -path=/migrations
+      - -database=postgres://${POSTGRES_USER:-paysim}:${POSTGRES_PASSWORD:-paysim}@postgres:5432/${POSTGRES_DB:-paysim}?sslmode=disable
+      - up
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build: .
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      HTTP_PORT: 8080
+      # Host = nama service compose, bukan localhost
+      DATABASE_URL: postgres://${POSTGRES_USER:-paysim}:${POSTGRES_PASSWORD:-paysim}@postgres:5432/${POSTGRES_DB:-paysim}?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "${HTTP_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  postgres-data:
+  redis-data:
