@@ -32,6 +32,14 @@ curl localhost:8080/api/health/ready   # postgres & redis terjangkau (503 jika t
 
 **Alternatif full Docker** (API + migrasi otomatis): `docker compose up -d --build`
 
+Nama container: `paysim-postgres`, `paysim-redis`, `paysim-migrate`, `paysim-api`. Contoh:
+
+```bash
+docker exec -it paysim-postgres psql -U paysim -d paysim
+docker exec -it paysim-redis redis-cli
+docker logs -f paysim-api
+```
+
 ## Perintah
 
 Jalankan `make help` untuk daftar lengkap.
