@@ -1,0 +1,11 @@
+.git/
+bin/
+tmp/
+vendor/
+*.exe
+*.test
+*.out
+.env
+# Opsional: abaikan dokumentasi Swagger hasil generate otomatis
+docs/swagger.json
+docs/swagger.yaml
