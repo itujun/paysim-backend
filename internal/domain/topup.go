@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -25,6 +26,28 @@ func TopupStatuses() []TopupStatus {
 	return []TopupStatus{TopupPending, TopupSuccess, TopupFailed, TopupExpired}
 }
 
+// TopupSource adalah asal top-up. Nilainya identik dengan CHECK constraint topups.source
+// (dijaga test di repository/postgres).
+type TopupSource string
+
+const (
+	TopupSourceMidtrans  TopupSource = "midtrans"  // Snap + webhook terverifikasi
+	TopupSourceSimulated TopupSource = "simulated" // top-up simulasi instan (jalur cadangan demo)
+)
+
+func TopupSources() []TopupSource { return []TopupSource{TopupSourceMidtrans, TopupSourceSimulated} }
+
+// LedgerType: jenis entri ledger saat top-up dari sumber ini di-credit. "" untuk sumber tak dikenal.
+func (s TopupSource) LedgerType() TransactionType {
+	switch s {
+	case TopupSourceMidtrans:
+		return TransactionTopup
+	case TopupSourceSimulated:
+		return TransactionTopupSimulated
+	}
+	return ""
+}
+
 // ErrTopupNotWhole: gateway (Midtrans IDR) hanya menerima rupiah utuh; dicerminkan CHECK
 // amount = trunc(amount) di DB.
 var ErrTopupNotWhole = errors.New("domain: nominal top-up harus rupiah utuh")
@@ -34,11 +57,12 @@ var ErrTopupNotWhole = errors.New("domain: nominal top-up harus rupiah utuh")
 type Topup struct {
 	ID       uuid.UUID
 	WalletID uuid.UUID
-	// OrderID dikirim ke gateway & menjadi kunci lookup notifikasi. Sama dengan ID (string
-	// UUIDv7, 36 karakter ≤ batas 50 Midtrans) — tidak perlu generator kedua.
+	// OrderID dikirim ke gateway & menjadi kunci lookup notifikasi. Midtrans: sama dengan ID
+	// (string UUIDv7, 36 karakter ≤ batas 50) — tidak perlu generator kedua. Simulasi: "SIM-<hex>".
 	OrderID     string
 	Amount      Money
 	Status      TopupStatus
+	Source      TopupSource
 	SnapToken   *string // nil sampai sesi pembayaran gateway berhasil dibuat
 	RedirectURL *string
 	CreatedAt   time.Time
@@ -46,9 +70,22 @@ type Topup struct {
 	SettledAt   *time.Time // terisi tepat saat pending → success
 }
 
-// NewTopup membuat top-up pending untuk wallet. CreatedAt diisi di sini (bukan default DB)
+// NewTopup membuat top-up Midtrans pending. CreatedAt diisi di sini (bukan default DB)
 // karena juga menjadi start_time masa berlaku sesi pembayaran di gateway.
 func NewTopup(walletID uuid.UUID, amount Money, now time.Time) (Topup, error) {
+	return newTopup(walletID, amount, now, TopupSourceMidtrans, uuid.UUID.String)
+}
+
+// NewSimulatedTopup membuat top-up simulasi pending (langsung di-Apply success oleh usecase).
+// OrderID "SIM-" + 32 hex (36 karakter): tidak pernah bentrok dengan order_id Midtrans (UUID
+// berstrip) dan langsung terbaca sebagai simulasi di DB/log.
+func NewSimulatedTopup(walletID uuid.UUID, amount Money, now time.Time) (Topup, error) {
+	return newTopup(walletID, amount, now, TopupSourceSimulated, func(id uuid.UUID) string {
+		return "SIM-" + hex.EncodeToString(id[:])
+	})
+}
+
+func newTopup(walletID uuid.UUID, amount Money, now time.Time, src TopupSource, orderID func(uuid.UUID) string) (Topup, error) {
 	switch {
 	case amount <= 0:
 		return Topup{}, ErrInvalidAmount
@@ -60,8 +97,8 @@ func NewTopup(walletID uuid.UUID, amount Money, now time.Time) (Topup, error) {
 		return Topup{}, fmt.Errorf("domain: generate topup id: %w", err)
 	}
 	return Topup{
-		ID: id, WalletID: walletID, OrderID: id.String(), Amount: amount,
-		Status: TopupPending, CreatedAt: now, UpdatedAt: now,
+		ID: id, WalletID: walletID, OrderID: orderID(id), Amount: amount,
+		Status: TopupPending, Source: src, CreatedAt: now, UpdatedAt: now,
 	}, nil
 }
 

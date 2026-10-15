@@ -43,6 +43,7 @@ type Topup struct {
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	SettledAt   *time.Time
+	Source      string
 }
 
 type Transaction struct {

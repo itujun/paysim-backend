@@ -46,6 +46,7 @@ func TestDomainEnumsMatchCheckConstraints(t *testing.T) {
 	}{
 		{"000006_create_transactions.up.sql", "type", asStrings(domain.TransactionTypes())},
 		{"000007_create_topups.up.sql", "status", asStrings(domain.TopupStatuses())},
+		{"000008_add_topups_source.up.sql", "source", asStrings(domain.TopupSources())},
 		{"000001_create_users.up.sql", "role", asStrings([]domain.Role{domain.RoleUser, domain.RoleMerchant, domain.RoleAdmin})},
 	}
 	for _, tc := range cases {

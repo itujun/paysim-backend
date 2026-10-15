@@ -1,8 +1,8 @@
 -- created_at/updated_at dari Go (domain.NewTopup): created_at juga start_time masa berlaku
 -- sesi pembayaran di gateway, jadi harus sama persis dengan yang dikirim ke Midtrans.
 -- name: CreateTopup :exec
-INSERT INTO topups (id, wallet_id, order_id, amount, status, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $6);
+INSERT INTO topups (id, wallet_id, order_id, amount, status, source, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $7);
 
 -- Transisi bersyarat (status = 'pending') dalam satu statement: aman terhadap notifikasi
 -- webhook yang mengubah status bersamaan, tanpa transaksi/lock eksplisit.

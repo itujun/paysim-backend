@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,5 +88,37 @@ func TestTopupApply(t *testing.T) {
 
 	if _, err := (&Topup{Status: TopupPending}).Apply("paid", now); err == nil {
 		t.Error("status tidak dikenal diterima")
+	}
+}
+
+func TestNewSimulatedTopup(t *testing.T) {
+	walletID := uuid.Must(uuid.NewV7())
+	now := time.Date(2026, 10, 16, 5, 0, 0, 0, time.UTC)
+	tp, err := NewSimulatedTopup(walletID, 50_000_00, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOrder := "SIM-" + strings.ReplaceAll(tp.ID.String(), "-", "")
+	if tp.OrderID != wantOrder || len(tp.OrderID) != 36 {
+		t.Errorf("OrderID = %q; want %q (36 karakter)", tp.OrderID, wantOrder)
+	}
+	if tp.Source != TopupSourceSimulated || tp.Status != TopupPending || tp.WalletID != walletID || tp.Amount != 50_000_00 {
+		t.Errorf("topup = %+v", tp)
+	}
+	if mt, _ := NewTopup(walletID, 50_000_00, now); mt.Source != TopupSourceMidtrans {
+		t.Errorf("NewTopup source = %q; want midtrans", mt.Source)
+	}
+	if _, err := NewSimulatedTopup(walletID, 10_000_50, now); !errors.Is(err, ErrTopupNotWhole) {
+		t.Errorf("err = %v; want ErrTopupNotWhole", err)
+	}
+}
+
+func TestTopupSourceLedgerType(t *testing.T) {
+	for src, want := range map[TopupSource]TransactionType{
+		TopupSourceMidtrans: TransactionTopup, TopupSourceSimulated: TransactionTopupSimulated, "manual": "",
+	} {
+		if got := src.LedgerType(); got != want {
+			t.Errorf("%q.LedgerType() = %q; want %q", src, got, want)
+		}
 	}
 }

@@ -35,8 +35,8 @@ func (q *Queries) AttachTopupPayment(ctx context.Context, arg AttachTopupPayment
 }
 
 const createTopup = `-- name: CreateTopup :exec
-INSERT INTO topups (id, wallet_id, order_id, amount, status, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $6)
+INSERT INTO topups (id, wallet_id, order_id, amount, status, source, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
 `
 
 type CreateTopupParams struct {
@@ -45,6 +45,7 @@ type CreateTopupParams struct {
 	OrderID   string
 	Amount    pgtype.Numeric
 	Status    string
+	Source    string
 	CreatedAt time.Time
 }
 
@@ -57,13 +58,14 @@ func (q *Queries) CreateTopup(ctx context.Context, arg CreateTopupParams) error 
 		arg.OrderID,
 		arg.Amount,
 		arg.Status,
+		arg.Source,
 		arg.CreatedAt,
 	)
 	return err
 }
 
 const getTopupForUser = `-- name: GetTopupForUser :one
-SELECT t.id, t.wallet_id, t.order_id, t.amount, t.status, t.snap_token, t.redirect_url, t.created_at, t.updated_at, t.settled_at
+SELECT t.id, t.wallet_id, t.order_id, t.amount, t.status, t.snap_token, t.redirect_url, t.created_at, t.updated_at, t.settled_at, t.source
 FROM topups t
 JOIN wallets w ON w.id = t.wallet_id
 WHERE t.id = $1 AND w.user_id = $2
@@ -90,12 +92,13 @@ func (q *Queries) GetTopupForUser(ctx context.Context, arg GetTopupForUserParams
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SettledAt,
+		&i.Source,
 	)
 	return i, err
 }
 
 const lockTopupByOrderID = `-- name: LockTopupByOrderID :one
-SELECT id, wallet_id, order_id, amount, status, snap_token, redirect_url, created_at, updated_at, settled_at FROM topups WHERE order_id = $1 FOR UPDATE
+SELECT id, wallet_id, order_id, amount, status, snap_token, redirect_url, created_at, updated_at, settled_at, source FROM topups WHERE order_id = $1 FOR UPDATE
 `
 
 // Gerbang idempotensi notifikasi: baris dikunci selama status diputuskan (dan saldo di-credit
@@ -114,6 +117,7 @@ func (q *Queries) LockTopupByOrderID(ctx context.Context, orderID string) (Topup
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SettledAt,
+		&i.Source,
 	)
 	return i, err
 }

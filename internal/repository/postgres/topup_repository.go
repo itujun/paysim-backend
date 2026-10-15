@@ -29,6 +29,7 @@ func (r TopupRepository) Create(ctx context.Context, t domain.Topup) error {
 		OrderID:   t.OrderID,
 		Amount:    fromMoney(t.Amount),
 		Status:    string(t.Status),
+		Source:    string(t.Source),
 		CreatedAt: t.CreatedAt,
 	})
 	if err != nil {
@@ -107,6 +108,7 @@ func toDomainTopup(r sqlcgen.Topup) (domain.Topup, error) {
 		OrderID:   r.OrderID,
 		Amount:    amount,
 		Status:    domain.TopupStatus(r.Status),
+		Source:    domain.TopupSource(r.Source),
 		CreatedAt: r.CreatedAt,
 		UpdatedAt: r.UpdatedAt,
 		SettledAt: r.SettledAt,

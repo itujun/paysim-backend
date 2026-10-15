@@ -52,6 +52,7 @@ erDiagram
         text order_id UK
         numeric amount
         text status
+        text source
     }
     PAYMENT_REQUESTS {
         uuid id PK
@@ -144,6 +145,7 @@ erDiagram
 | order_id | TEXT UNIQUE NOT NULL | `order_id` yang dikirim ke Snap API; notifikasi Midtrans dicocokkan lewat kolom ini. CHECK panjang 1–50 (batas Midtrans) |
 | amount | NUMERIC(19,2) NOT NULL | CHECK (amount > 0 AND amount = trunc(amount)) — rupiah utuh, `gross_amount` IDR Midtrans wajib integer; nominal notifikasi wajib sama dengan kolom ini |
 | status | TEXT NOT NULL DEFAULT 'pending' | pending / success / failed / expired |
+| source | TEXT NOT NULL DEFAULT 'midtrans' | midtrans / simulated (migrasi `000008`); simulasi = jalur cadangan demo, order_id `SIM-<hex>`, langsung success dalam satu tx |
 | snap_token | TEXT | nullable — diisi setelah Snap API sukses |
 | redirect_url | TEXT | nullable — untuk melanjutkan pembayaran yang masih pending |
 | settled_at | TIMESTAMPTZ | terisi saat pending → success; `chk_topups_settled_at`: terisi ⇔ status `success` |
@@ -275,6 +277,9 @@ CREATE TABLE topups (
     settled_at TIMESTAMPTZ, -- terisi saat status pending → success (bersamaan dengan credit wallet)
     CONSTRAINT chk_topups_settled_at CHECK ((status = 'success') = (settled_at IS NOT NULL))
 );
+-- 000008_add_topups_source
+ALTER TABLE topups
+    ADD COLUMN source TEXT NOT NULL DEFAULT 'midtrans' CHECK (source IN ('midtrans', 'simulated'));
 CREATE INDEX idx_topups_wallet_id ON topups(wallet_id, created_at DESC);
 
 CREATE TABLE payment_requests (
@@ -408,9 +413,10 @@ Mengikuti dependency foreign key, sesuai konvensi `golang-migrate`. Migrasi yang
 5. `000005_add_users_email_lower_check` ✅ — sisipan T1.2 (bukan bagian rencana awal)
 6. `000006_create_transactions` ✅ — T1.8, sebelum `payment_requests`: kolom `payment_request_id` sementara tanpa FK
 7. `000007_create_topups` ✅ — sebelum T1.13; gerbang idempotensi webhook Midtrans (sisipan, bukan bagian rencana awal)
-8. `000008_create_payment_requests` — wajib sekaligus `ALTER TABLE transactions ADD CONSTRAINT fk_transactions_payment_request FOREIGN KEY (payment_request_id) REFERENCES payment_requests(id)`
-9. `000009_create_refunds`
-10. `000010_create_webhook_logs`
+8. `000008_add_topups_source` ✅ — T1.16 (top-up simulasi memakai tabel `topups`; sisipan)
+9. `000009_create_payment_requests` — wajib sekaligus `ALTER TABLE transactions ADD CONSTRAINT fk_transactions_payment_request FOREIGN KEY (payment_request_id) REFERENCES payment_requests(id)`
+10. `000010_create_refunds`
+11. `000011_create_webhook_logs`
 
 ## 8. Langkah Selanjutnya
 

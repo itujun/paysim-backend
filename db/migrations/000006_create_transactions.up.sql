@@ -5,7 +5,7 @@ CREATE TABLE transactions (
     wallet_id          UUID REFERENCES wallets(id),
     merchant_id        UUID REFERENCES merchants(id),
     -- FK ke payment_requests SENGAJA belum dipasang: tabelnya baru dibuat di Fase 2.
-    -- Migrasi pembuat payment_requests (rencana 000008) wajib menambahkan:
+    -- Migrasi pembuat payment_requests (rencana 000009) wajib menambahkan:
     --   ALTER TABLE transactions ADD CONSTRAINT fk_transactions_payment_request
     --       FOREIGN KEY (payment_request_id) REFERENCES payment_requests(id);
     payment_request_id UUID,

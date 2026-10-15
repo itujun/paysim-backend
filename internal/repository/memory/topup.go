@@ -37,7 +37,8 @@ func (r TopupRepository) Create(ctx context.Context, t domain.Topup) error {
 	defer r.l.mu.Unlock()
 	switch {
 	case t.Amount <= 0 || t.Amount%100 != 0, len(t.OrderID) == 0, len(t.OrderID) > 50,
-		!slices.Contains(domain.TopupStatuses(), t.Status), (t.Status == domain.TopupSuccess) != (t.SettledAt != nil):
+		!slices.Contains(domain.TopupStatuses(), t.Status), !slices.Contains(domain.TopupSources(), t.Source),
+		(t.Status == domain.TopupSuccess) != (t.SettledAt != nil):
 		return fmt.Errorf("%w: %+v", errTopupCheck, t)
 	}
 	if _, ok := r.l.wallets[t.WalletID]; !ok {
