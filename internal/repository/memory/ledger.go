@@ -101,9 +101,9 @@ type txScope struct {
 }
 
 var (
-	_ domain.WalletRepository            = (*txScope)(nil)
-	_ domain.TransactionRepository       = (*txScope)(nil)
-	_ domain.TopupNotificationRepository = (*txScope)(nil)
+	_ domain.WalletRepository      = (*txScope)(nil)
+	_ domain.TransactionRepository = (*txScope)(nil)
+	_ domain.TopupTxRepository     = (*txScope)(nil)
 )
 
 func (s *txScope) GetByUserID(_ context.Context, userID uuid.UUID) (domain.Wallet, error) {

@@ -23,7 +23,11 @@ func NewTopupRepository(pool *pgxpool.Pool) TopupRepository {
 }
 
 func (r TopupRepository) Create(ctx context.Context, t domain.Topup) error {
-	err := r.q.CreateTopup(ctx, sqlcgen.CreateTopupParams{
+	return createTopup(ctx, r.q, t)
+}
+
+func createTopup(ctx context.Context, q *sqlcgen.Queries, t domain.Topup) error {
+	err := q.CreateTopup(ctx, sqlcgen.CreateTopupParams{
 		ID:        t.ID,
 		WalletID:  t.WalletID,
 		OrderID:   t.OrderID,
@@ -74,7 +78,11 @@ type topupTxRepo struct {
 	q *sqlcgen.Queries
 }
 
-var _ domain.TopupNotificationRepository = topupTxRepo{}
+var _ domain.TopupTxRepository = topupTxRepo{}
+
+func (r topupTxRepo) Create(ctx context.Context, t domain.Topup) error {
+	return createTopup(ctx, r.q, t)
+}
 
 func (r topupTxRepo) LockByOrderID(ctx context.Context, orderID string) (domain.Topup, error) {
 	row, err := r.q.LockTopupByOrderID(ctx, orderID)

@@ -106,3 +106,56 @@ func (s *Service) GetTopup(ctx context.Context, userID, topupID uuid.UUID) (Topu
 	}
 	return TopupResult{Topup: t, ExpiresAt: t.CreatedAt.Add(TopupExpiry)}, nil
 }
+
+// SimulateTopup menambah saldo TANPA pembayaran (jalur cadangan demo US2.2; route hanya ada bila
+// ENABLE_SIMULATED_TOPUP=true). Memakai jalur yang sama dengan webhook Midtrans: baris topups
+// (source simulated) → Topup.Apply(success) → creditTopup → UpdateStatus, semuanya satu tx —
+// riwayat & GET /topups/:id otomatis berlaku. Aturan nominal identik dengan CreateTopup.
+//
+// TODO(T2.5): tanpa Idempotency-Key, retry client = credit ganda (diterima sementara: jalur demo).
+func (s *Service) SimulateTopup(ctx context.Context, in TopupInput) (TopupResult, error) {
+	if err := validateTopupAmount(in.Amount); err != nil {
+		return TopupResult{}, err
+	}
+	w, err := s.GetBalance(ctx, in.UserID)
+	if err != nil {
+		return TopupResult{}, err
+	}
+	if !w.OwnerActive { // aksi user langsung, beda dengan webhook yang tetap meng-credit
+		return TopupResult{}, domain.ErrAccountInactive
+	}
+
+	t, err := domain.NewSimulatedTopup(w.ID, in.Amount, s.now())
+	if err != nil {
+		return TopupResult{}, err
+	}
+	err = s.tx.WithinTx(ctx, func(ctx context.Context, r domain.Repos) error {
+		// Wallet dikunci SEBELUM baris topups disisipkan. INSERT topups memeriksa FK wallet_id
+		// dengan FOR KEY SHARE pada baris wallet; bila wallet baru di-FOR UPDATE sesudahnya, dua
+		// tx yang sama-sama memegang KEY SHARE saling menunggu "naik" ke FOR UPDATE → deadlock
+		// (terbukti di Postgres: 20 simulasi serentak → 1 sukses, sisanya 40P01/timeout).
+		// Aman terhadap webhook (topups → wallets): simulasi tidak pernah menunggu lock baris
+		// topups milik tx lain — ia hanya menyisipkan baris baru.
+		if _, err := r.Wallets.LockByIDs(ctx, t.WalletID); err != nil {
+			return err
+		}
+		if err := r.Topups.Create(ctx, t); err != nil {
+			return err
+		}
+		changed, err := t.Apply(domain.TopupSuccess, s.now())
+		if err != nil {
+			return err
+		}
+		if !changed {
+			return fmt.Errorf("wallet: top-up simulasi %s tidak berpindah ke success", t.ID)
+		}
+		if err := creditTopup(ctx, r, t); err != nil {
+			return err
+		}
+		return r.Topups.UpdateStatus(ctx, t)
+	})
+	if err != nil {
+		return TopupResult{}, err
+	}
+	return TopupResult{Topup: t, ExpiresAt: t.CreatedAt.Add(TopupExpiry)}, nil
+}

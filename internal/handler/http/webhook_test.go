@@ -206,8 +206,8 @@ func TestGetTopupHandler_PollingFlow(t *testing.T) {
 		t.Fatalf("status=%d cache=%q body=%s", w.Code, w.Header().Get("Cache-Control"), w.Body)
 	}
 	d := decodeData(t, w)
-	want := map[string]any{"topup_id": id, "amount": "50000.00", "status": "pending", "settled_at": nil,
-		"currency": "IDR", "expires_at": created["expires_at"]}
+	want := map[string]any{"topup_id": id, "amount": "50000.00", "status": "pending", "source": "midtrans",
+		"settled_at": nil, "currency": "IDR", "expires_at": created["expires_at"]}
 	for k, v := range want {
 		if d[k] != v {
 			t.Errorf("data[%s] = %#v; want %#v", k, d[k], v)

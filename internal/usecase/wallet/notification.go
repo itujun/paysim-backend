@@ -24,7 +24,8 @@ var (
 //  3. Nominal notifikasi wajib sama dengan nominal tersimpan; selisih tidak pernah diterapkan.
 //  4. Transisi ke success meng-credit wallet di tx yang SAMA: lock wallet → Credit →
 //     UpdateBalance → entri ledger topup (reference_id = topups.id) → UpdateStatus. Urutan lock
-//     selalu topups → wallet (tidak ada jalur yang mengunci sebaliknya), jadi tidak bisa deadlock.
+//     topups → wallet. Tidak bisa deadlock: jalur lain yang memegang wallet (transfer, top-up
+//     simulasi) tidak pernah menunggu lock baris topups yang SUDAH ADA.
 //     Status success & credit selalu commit bersama, atau rollback bersama.
 //
 // nil = selesai (termasuk duplikat/terlambat) → handler membalas 2xx agar gateway berhenti
@@ -70,10 +71,17 @@ func (s *Service) HandleTopupNotification(ctx context.Context, body []byte) erro
 	})
 }
 
-// creditTopup menambah saldo wallet pemilik top-up + entri ledger topup. Dipanggil di dalam tx
-// yang sudah mengunci baris topups. Pemilik nonaktif tetap di-credit: uangnya sudah dibayar di
-// gateway, menolak credit sama dengan menghilangkan uang user.
+// creditTopup menambah saldo wallet pemilik top-up + entri ledger bertipe sesuai sumbernya
+// (midtrans → topup, simulated → topup_simulated), reference_id = topups.id. Dipanggil di dalam
+// tx yang sudah mengunci/menyisipkan baris topups (LockByIDs ulang pada wallet yang sudah dikunci
+// tx yang sama tidak menunggu). Status pemilik
+// tidak dicek di sini: webhook tetap meng-credit pemilik nonaktif (uang sudah dibayar di gateway),
+// sedangkan SimulateTopup menolaknya lebih dulu.
 func creditTopup(ctx context.Context, r domain.Repos, t domain.Topup) error {
+	typ := t.Source.LedgerType()
+	if typ == "" {
+		return fmt.Errorf("wallet: sumber top-up %q tidak dikenal", t.Source)
+	}
 	ws, err := r.Wallets.LockByIDs(ctx, t.WalletID)
 	if err != nil {
 		return err // ErrWalletNotFound mustahil (FK topups.wallet_id) → 500
@@ -85,7 +93,7 @@ func creditTopup(ctx context.Context, r domain.Repos, t domain.Topup) error {
 	if err := r.Wallets.UpdateBalance(ctx, w.ID, w.Balance); err != nil {
 		return err
 	}
-	entry, err := domain.NewWalletEntry(*w, domain.TransactionTopup, t.Amount, domain.EntryRef{ReferenceID: new(t.ID)})
+	entry, err := domain.NewWalletEntry(*w, typ, t.Amount, domain.EntryRef{ReferenceID: new(t.ID)})
 	if err != nil {
 		return err
 	}

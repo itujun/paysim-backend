@@ -20,6 +20,9 @@ type RouterDeps struct {
 	Auth           *AuthHandler
 	Wallet         *WalletHandler
 	Webhook        *WebhookHandler
+	// SimulatedTopup: daftarkan POST /api/wallet/topup/simulated (ENABLE_SIMULATED_TOPUP).
+	// false → route tidak ada sama sekali (404 natural), bukan handler yang menolak.
+	SimulatedTopup bool
 	Tokens         middleware.TokenVerifier
 }
 
@@ -80,6 +83,9 @@ func NewRouter(d RouterDeps) *gin.Engine {
 		walletGroup.POST("/transfer", d.Wallet.Transfer)
 		walletGroup.POST("/topup", d.Wallet.Topup)
 		walletGroup.GET("/topups/:id", d.Wallet.GetTopup)
+		if d.SimulatedTopup {
+			walletGroup.POST("/topup/simulated", d.Wallet.SimulateTopup)
+		}
 	}
 
 	return r

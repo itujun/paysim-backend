@@ -21,6 +21,7 @@ type WalletService interface {
 	Transfer(ctx context.Context, in wallet.TransferInput) (wallet.TransferResult, error)
 	CreateTopup(ctx context.Context, in wallet.TopupInput) (wallet.TopupResult, error)
 	GetTopup(ctx context.Context, userID, topupID uuid.UUID) (wallet.TopupResult, error)
+	SimulateTopup(ctx context.Context, in wallet.TopupInput) (wallet.TopupResult, error)
 }
 
 type WalletHandler struct {
@@ -172,15 +173,33 @@ func (h *WalletHandler) Topup(c *gin.Context) {
 	})
 }
 
-// topupStatusResponse sengaja tanpa snap_token/redirect_url: endpoint ini untuk memantau status,
-// bukan untuk mengambil ulang kredensial sesi pembayaran.
+// topupStatusResponse dipakai GET /topups/:id dan POST /topup/simulated. Sengaja tanpa
+// snap_token/redirect_url: untuk memantau status, bukan mengambil ulang sesi pembayaran.
 type topupStatusResponse struct {
 	TopupID   uuid.UUID          `json:"topup_id"`
 	Amount    domain.Money       `json:"amount"`
 	Status    domain.TopupStatus `json:"status"`
+	Source    domain.TopupSource `json:"source"` // "simulated" → frontend menampilkan label "Mode Simulasi"
 	ExpiresAt time.Time          `json:"expires_at"`
 	SettledAt *time.Time         `json:"settled_at"` // null sampai success
 	Currency  string             `json:"currency"`
+}
+
+func newTopupStatusResponse(res wallet.TopupResult) topupStatusResponse {
+	t := res.Topup
+	var settled *time.Time
+	if t.SettledAt != nil {
+		settled = new(t.SettledAt.UTC())
+	}
+	return topupStatusResponse{
+		TopupID:   t.ID,
+		Amount:    t.Amount,
+		Status:    t.Status,
+		Source:    t.Source,
+		ExpiresAt: res.ExpiresAt.UTC(),
+		SettledAt: settled,
+		Currency:  currencyIDR,
+	}
 }
 
 // GetTopup godoc: GET /api/wallet/topups/:id — status top-up milik pemilik access token.
@@ -202,20 +221,31 @@ func (h *WalletHandler) GetTopup(c *gin.Context) {
 		writeWalletError(c, err)
 		return
 	}
-	t := res.Topup
-	var settled *time.Time
-	if t.SettledAt != nil {
-		settled = new(t.SettledAt.UTC())
+	c.Header("Cache-Control", "no-store")
+	response.Data(c, http.StatusOK, newTopupStatusResponse(res))
+}
+
+// SimulateTopup godoc: POST /api/wallet/topup/simulated — top-up instan TANPA pembayaran (jalur
+// cadangan demo). Route hanya didaftarkan bila ENABLE_SIMULATED_TOPUP=true.
+func (h *WalletHandler) SimulateTopup(c *gin.Context) {
+	p, ok := middleware.PrincipalFrom(c)
+	if !ok {
+		_ = c.Error(errors.New("WalletHandler.SimulateTopup dipasang tanpa middleware.Auth"))
+		response.InternalError(c)
+		return
+	}
+	var req topupRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	// TODO(T2.5): Idempotency-Key — saat ini retry client = credit ganda.
+	res, err := h.svc.SimulateTopup(c.Request.Context(), wallet.TopupInput{UserID: p.UserID, Amount: req.Amount})
+	if err != nil {
+		writeWalletError(c, err)
+		return
 	}
 	c.Header("Cache-Control", "no-store")
-	response.Data(c, http.StatusOK, topupStatusResponse{
-		TopupID:   t.ID,
-		Amount:    t.Amount,
-		Status:    t.Status,
-		ExpiresAt: res.ExpiresAt.UTC(),
-		SettledAt: settled,
-		Currency:  currencyIDR,
-	})
+	response.Data(c, http.StatusCreated, newTopupStatusResponse(res))
 }
 
 // writeWalletError memetakan error usecase wallet ke HTTP. wallet.ErrWalletMissing & error tak
@@ -232,7 +262,7 @@ func writeWalletError(c *gin.Context, err error) {
 	case errors.Is(err, domain.ErrInsufficientBalance):
 		response.Error(c, http.StatusUnprocessableEntity, response.CodeInsufficientBalance, "Saldo tidak mencukupi")
 	case errors.Is(err, domain.ErrMoneyOverflow):
-		response.Error(c, http.StatusUnprocessableEntity, response.CodeBalanceLimitExceeded, "Transfer melebihi batas saldo wallet tujuan")
+		response.Error(c, http.StatusUnprocessableEntity, response.CodeBalanceLimitExceeded, "Nominal melebihi batas maksimum saldo wallet")
 	case errors.Is(err, domain.ErrAccountInactive):
 		response.Error(c, http.StatusForbidden, response.CodeAccountInactive, "Akun dinonaktifkan")
 	case errors.Is(err, domain.ErrGatewayUnavailable):

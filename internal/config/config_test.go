@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -28,6 +29,9 @@ func TestLoad_Defaults(t *testing.T) {
 	}
 	if cfg.HTTP.RequestTimeout != 10*time.Second {
 		t.Errorf("default request timeout = %v", cfg.HTTP.RequestTimeout)
+	}
+	if cfg.Features.SimulatedTopup || len(cfg.Warnings()) != 0 {
+		t.Errorf("top-up simulasi harus mati secara default: %+v warnings=%v", cfg.Features, cfg.Warnings())
 	}
 	if m := cfg.Midtrans; m.Env != MidtransSandbox || m.IsProduction() || m.Timeout != 8*time.Second || m.NotificationURL != "" {
 		t.Errorf("default midtrans tidak sesuai: %+v", m)
@@ -94,5 +98,37 @@ func TestSecureCookies(t *testing.T) {
 		if got := (AppConfig{Env: env}).SecureCookies(); got != want {
 			t.Errorf("SecureCookies(%s) = %v; want %v", env, got, want)
 		}
+	}
+}
+
+func TestWarnings_SimulatedTopupInProduction(t *testing.T) {
+	for _, tc := range []struct {
+		env     string
+		enabled bool
+		warn    bool
+	}{
+		{EnvProduction, true, true},
+		{EnvProduction, false, false},
+		{EnvDevelopment, true, false},
+		{EnvTest, true, false},
+	} {
+		setRequired(t)
+		t.Setenv("APP_ENV", tc.env)
+		t.Setenv("ENABLE_SIMULATED_TOPUP", fmt.Sprint(tc.enabled))
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Features.SimulatedTopup != tc.enabled || (len(cfg.Warnings()) > 0) != tc.warn {
+			t.Errorf("%s enabled=%v: features=%+v warnings=%v; want warn=%v", tc.env, tc.enabled, cfg.Features, cfg.Warnings(), tc.warn)
+		}
+	}
+}
+
+func TestLoad_SimulatedTopupInvalidBool(t *testing.T) {
+	setRequired(t)
+	t.Setenv("ENABLE_SIMULATED_TOPUP", "kadang")
+	if _, err := Load(); err == nil {
+		t.Fatal("ENABLE_SIMULATED_TOPUP bukan bool seharusnya gagal")
 	}
 }

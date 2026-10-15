@@ -17,6 +17,7 @@ var (
 	errTopupOrderIDUnique = errors.New("memory: melanggar UNIQUE topups.order_id")
 	errTopupCheck         = errors.New("memory: melanggar CHECK topups")
 	errTopupWalletFK      = errors.New("memory: melanggar FK topups.wallet_id")
+	errFKLockUpgrade      = errors.New("memory: insert topups sebelum wallet dikunci (FK KEY SHARE → FOR UPDATE berpotensi deadlock di Postgres)")
 )
 
 // TopupRepository menyimpan top-up di Ledger yang sama dengan wallet (FK wallet_id ikut
@@ -35,21 +36,26 @@ func (r TopupRepository) Create(ctx context.Context, t domain.Topup) error {
 	}
 	r.l.mu.Lock()
 	defer r.l.mu.Unlock()
+	return r.l.insertTopup(t)
+}
+
+// insertTopup meniru constraint migrasi 000007/000008. Pemanggil memegang mu.
+func (l *Ledger) insertTopup(t domain.Topup) error {
 	switch {
 	case t.Amount <= 0 || t.Amount%100 != 0, len(t.OrderID) == 0, len(t.OrderID) > 50,
 		!slices.Contains(domain.TopupStatuses(), t.Status), !slices.Contains(domain.TopupSources(), t.Source),
 		(t.Status == domain.TopupSuccess) != (t.SettledAt != nil):
 		return fmt.Errorf("%w: %+v", errTopupCheck, t)
 	}
-	if _, ok := r.l.wallets[t.WalletID]; !ok {
+	if _, ok := l.wallets[t.WalletID]; !ok {
 		return errTopupWalletFK
 	}
-	for _, x := range r.l.topups {
+	for _, x := range l.topups {
 		if x.OrderID == t.OrderID {
 			return errTopupOrderIDUnique
 		}
 	}
-	r.l.topups[t.ID] = t
+	l.topups[t.ID] = t
 	return nil
 }
 
@@ -111,6 +117,21 @@ func (r TopupRepository) All() []domain.Topup {
 	}
 	slices.SortFunc(out, func(a, b domain.Topup) int { return bytes.Compare(a.ID[:], b.ID[:]) })
 	return out
+}
+
+// Create (dalam tx): mu sudah dipegang WithinTx; rollback membuang baris lewat snapshot.
+//
+// Wallet pemilik WAJIB sudah dikunci tx ini (errFKLockUpgrade). Di Postgres, INSERT memeriksa FK
+// dengan FOR KEY SHARE pada baris wallet; FOR UPDATE sesudahnya oleh dua tx serentak = deadlock.
+// Mutex global tidak bisa deadlock, jadi pola itu hanya ketahuan lewat guard ini.
+func (s *txScope) Create(_ context.Context, t domain.Topup) error {
+	if s.closed.Load() {
+		return errTxClosed
+	}
+	if !s.locked[t.WalletID] {
+		return fmt.Errorf("%w: wallet %s", errFKLockUpgrade, t.WalletID)
+	}
+	return s.l.insertTopup(t)
 }
 
 // LockByOrderID: mutex global WithinTx sudah setara FOR UPDATE untuk seluruh data.

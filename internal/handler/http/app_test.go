@@ -33,7 +33,18 @@ type testApp struct {
 	logs    *observer.ObservedLogs
 }
 
+// appOptions: konfigurasi router yang berbeda antar deployment (feature flag).
+type appOptions struct {
+	simulatedTopup bool // ENABLE_SIMULATED_TOPUP
+}
+
+// newTestApp: semua fitur opsional menyala (routePolicy lengkap).
 func newTestApp(t *testing.T) *testApp {
+	t.Helper()
+	return newTestAppWith(t, appOptions{simulatedTopup: true})
+}
+
+func newTestAppWith(t *testing.T, opts appOptions) *testApp {
 	t.Helper()
 	ledger := memory.NewLedger()
 	users := memory.NewUserRepository(ledger)
@@ -53,12 +64,13 @@ func newTestApp(t *testing.T) *testApp {
 	}
 	return &testApp{
 		router: NewRouter(RouterDeps{
-			Logger:  zap.New(logCore),
-			Health:  NewHealthHandler(nil),
-			Auth:    NewAuthHandler(svc, CookieConfig{Secure: true}),
-			Wallet:  NewWalletHandler(walletSvc),
-			Webhook: NewWebhookHandler(walletSvc),
-			Tokens:  tokens,
+			Logger:         zap.New(logCore),
+			Health:         NewHealthHandler(nil),
+			Auth:           NewAuthHandler(svc, CookieConfig{Secure: true}),
+			Wallet:         NewWalletHandler(walletSvc),
+			Webhook:        NewWebhookHandler(walletSvc),
+			SimulatedTopup: opts.simulatedTopup,
+			Tokens:         tokens,
 		}),
 		users: users, ledger: ledger, refresh: refresh, tokens: tokens, gateway: gateway, logs: logs,
 	}

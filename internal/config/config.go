@@ -27,6 +27,14 @@ type Config struct {
 	Redis    RedisConfig
 	Auth     AuthConfig
 	Midtrans MidtransConfig
+	Features FeatureConfig
+}
+
+// FeatureConfig: fitur opsional yang default-nya mati di semua env.
+type FeatureConfig struct {
+	// SimulatedTopup mengaktifkan POST /api/wallet/topup/simulated (top-up tanpa pembayaran,
+	// jalur cadangan demo US2.2). Mati → route tidak didaftarkan sama sekali (404).
+	SimulatedTopup bool `env:"ENABLE_SIMULATED_TOPUP" envDefault:"false"`
 }
 
 type AppConfig struct {
@@ -92,6 +100,16 @@ func (c MidtransConfig) IsProduction() bool { return c.Env == MidtransProduction
 const minJWTSecretLen = 32
 
 func (c AppConfig) IsProduction() bool { return c.Env == EnvProduction }
+
+// Warnings: kombinasi konfigurasi yang sah tetapi berisiko — dicatat WARN saat startup, tidak
+// menggagalkan start (demo portofolio di production memang boleh menyalakan top-up simulasi).
+func (c *Config) Warnings() []string {
+	var w []string
+	if c.Features.SimulatedTopup && c.App.IsProduction() {
+		w = append(w, "ENABLE_SIMULATED_TOPUP=true di APP_ENV=production: endpoint top-up tanpa pembayaran aktif")
+	}
+	return w
+}
 
 // SecureCookies: cookie diberi flag Secure (hanya dikirim lewat HTTPS) di semua env
 // kecuali development, karena dev lokal berjalan di http://localhost tanpa TLS.
