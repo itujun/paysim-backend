@@ -53,6 +53,7 @@ var (
 var routePolicy = map[string]access{
 	"GET /api/health/live":             public,
 	"GET /api/health/ready":            public,
+	"GET /api/config":                  public, // sinyal fitur untuk frontend, dibaca sebelum login
 	"POST /api/auth/register":          public,
 	"POST /api/auth/register/merchant": public,
 	"POST /api/auth/login":             public,

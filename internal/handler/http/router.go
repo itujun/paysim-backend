@@ -51,6 +51,7 @@ func NewRouter(d RouterDeps) *gin.Engine {
 	{
 		api.GET("/health/live", d.Health.Live)
 		api.GET("/health/ready", d.Health.Ready)
+		api.GET("/config", newConfigHandler(d).Get)
 	}
 
 	authGroup := api.Group("/auth")
