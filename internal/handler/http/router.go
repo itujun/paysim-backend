@@ -14,6 +14,7 @@ import (
 type RouterDeps struct {
 	Logger *zap.Logger
 	Health *HealthHandler
+	Auth   *AuthHandler
 }
 
 // NewRouter merakit middleware global dan seluruh route API.
@@ -38,6 +39,12 @@ func NewRouter(d RouterDeps) *gin.Engine {
 	{
 		api.GET("/health/live", d.Health.Live)
 		api.GET("/health/ready", d.Health.Ready)
+	}
+
+	authGroup := api.Group("/auth")
+	{
+		authGroup.POST("/register", d.Auth.RegisterUser)
+		authGroup.POST("/register/merchant", d.Auth.RegisterMerchant)
 	}
 
 	return r

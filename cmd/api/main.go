@@ -16,7 +16,9 @@ import (
 	httphandler "github.com/itujun/paysim-backend/internal/handler/http"
 	"github.com/itujun/paysim-backend/internal/repository/postgres"
 	"github.com/itujun/paysim-backend/internal/repository/redis"
+	"github.com/itujun/paysim-backend/internal/usecase/auth"
 	"github.com/itujun/paysim-backend/pkg/logger"
+	"github.com/itujun/paysim-backend/pkg/password"
 )
 
 func main() {
@@ -54,6 +56,12 @@ func run() error {
 	}
 	defer func() { _ = rdb.Close() }()
 
+	// Wiring dependency: repository → usecase → handler (arah dependency ke dalam).
+	userRepo := postgres.NewUserRepository(pool)
+	authSvc := auth.NewService(userRepo, password.NewHasher(password.DefaultParams), auth.Config{
+		RequireHTTPSCallback: cfg.App.IsProduction(),
+	})
+
 	if cfg.App.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -63,6 +71,7 @@ func run() error {
 			"postgres": pool,
 			"redis":    rdb,
 		}),
+		Auth: httphandler.NewAuthHandler(authSvc),
 	})
 
 	srv := &http.Server{

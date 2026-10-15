@@ -2,7 +2,7 @@
 
 *Jembatan antar sesi. Baca di awal sesi, perbarui di commit yang sama dengan task yang diselesaikan. Ringkas: posisi, keputusan + alasan, isu terbuka. Detail perubahan ada di `git log --grep "T<id>"`.*
 
-**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — T1.1 selesai → berikutnya T1.2 (register)
+**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — T1.2 selesai → berikutnya T1.3 (login)
 
 ## Status Task
 
@@ -26,15 +26,15 @@
 
 | ID | Task | Status | Commit |
 |---|---|---|---|
-| T1.1 | Domain `User` + `Merchant` (+ `RefreshToken`, `Money`), migrasi `000004`, sqlc | ✅ | — |
-| T1.2 | Register user & merchant (Argon2id) | ⏳ | — |
+| T1.1 | Domain `User` + `Merchant` (+ `RefreshToken`, `Money`), migrasi `000004`, sqlc | ✅ | `052a5e5` |
+| T1.2 | Register user & merchant (Argon2id) — `POST /api/auth/register`, `/register/merchant` | ✅ | — |
 | T1.3 | Login (access + refresh token) | ⏳ | — |
 | T1.4 | Refresh token rotation | ⏳ | — |
 | T1.5 | Middleware JWT + RBAC | ⏳ | — |
 | T1.6 | Logout | ⏳ | — |
 | T1.7 | Unit test alur auth | ⏳ | — |
 
-**Rencana auth yang disepakati:** access token JWT HS256 15 menit (`sub`, `role`, `iss`, `aud`, `jti`); refresh token opaque 32 byte acak, disimpan sebagai SHA-256, TTL 7 hari, rotasi dalam satu tx `FOR UPDATE`, reuse token ter-revoke → revoke seluruh family. Password Argon2id (m=19MiB, t=2, p=1, format PHC); API key merchant SHA-256 (perlu lookup via index UNIQUE). Register user/merchant atomik (users + wallets / users + merchants) di repository. Email duplikat → `409 EMAIL_ALREADY_EXISTS` (409 = konflik state, dibedakan lewat `error.code`). Belum diputuskan: transport refresh token (cookie httpOnly vs body) — perlu sebelum T1.3.
+**Rencana auth yang disepakati:** access token JWT HS256 15 menit (`sub`, `role`, `iss`, `aud`, `jti`); refresh token opaque 32 byte acak, disimpan sebagai SHA-256, TTL 7 hari, rotasi dalam satu tx `FOR UPDATE`, reuse token ter-revoke → revoke seluruh family. Password Argon2id (m=19MiB, t=2, p=1, format PHC); API key merchant SHA-256 (perlu lookup via index UNIQUE). Register user/merchant atomik (users + wallets / users + merchants) di repository. Email duplikat → `409 EMAIL_ALREADY_EXISTS` (409 = konflik state, dibedakan lewat `error.code`). Refresh token dikirim via **cookie httpOnly** (`Secure; SameSite=Strict; Path=/api/auth`), access token di JSON body.
 
 ## Keputusan & Penyimpangan dari Dokumen
 
@@ -53,10 +53,16 @@
 | `refresh_tokens.family_id` (tambahan dari database-design awal, dokumen sudah diperbarui) | Deteksi reuse refresh token: token lama dipakai ulang → seluruh sesi (family) dicabut |
 | Kode sqlc di `internal/repository/postgres/sqlcgen` (di-commit), schema dibaca langsung dari `db/migrations` | Satu sumber kebenaran skema. Override nullable → pointer (`*uuid.UUID`, `*time.Time`); `NUMERIC` tidak di-override, dikonversi via `toMoney`/`fromMoney` (pgx mengembalikan 0 dengan `Exp=0`, jadi wajib normalisasi skala) |
 | sqlc dipin sebagai `tool` di `go.mod` (`go tool sqlc`, v1.31.1); CI menjalankan `go tool sqlc diff` | Versi identik lokal/CI tanpa install global. `sqlc diff` (bukan `git diff`) juga menangkap file generate baru yang lupa di-commit. Konsekuensi: +~30 dep indirect di go.mod, 4 dep indirect aplikasi ikut naik minor/patch |
+| Validasi isi field di usecase (`auth.ValidationError` → 400 `VALIDATION_ERROR`), handler hanya cek bentuk JSON (`bindJSON`, maks 64 KiB) | Satu sumber aturan — berlaku juga bila usecase dipanggil dari luar HTTP (seed/CLI). Pesan = error field pertama |
+| Email dinormalisasi trim + lowercase sebelum simpan/cari | UNIQUE di DB case-sensitive; tanpa ini `Budi@x` dan `budi@x` jadi dua akun |
+| API key `psk_sb_` + 32 byte base64url, disimpan SHA-256 (`pkg/randtoken`, dipakai ulang untuk refresh token) | Prefix memudahkan deteksi kebocoran; response register merchant `Cache-Control: no-store` |
+| Callback URL merchant: http diizinkan kecuali production (`auth.Config.RequireHTTPSCallback`) | Dev/demo pakai `localhost`. Proteksi SSRF (blok IP privat) saat pengiriman webhook di Fase 2 |
+| Timestamp di response JSON selalu UTC | pgx mengembalikan zona lokal mesin; output harus konsisten antar server |
 | Helper error di `internal/handler/http/response` | Format `{ "error": { code, message } }` dipakai handler & middleware dari satu tempat |
 
 ## Isu Terbuka
 
+- [ ] Proteksi SSRF callback URL merchant (blok IP privat/loopback) saat webhook dikirim — Fase 2 (T2.6)
 - [ ] Rate limit `/auth/register` & `/auth/login` (T4.2) — 409 `EMAIL_ALREADY_EXISTS` membuka celah enumerasi email
 - [ ] Repo frontend butuh CI (lint → typecheck → build) dan README sendiri
 - [ ] Log internal go-redis masih lewat `log` bawaan Go, belum zap (Fase 4 / T4.4)

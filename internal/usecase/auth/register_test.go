@@ -1,0 +1,181 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/itujun/paysim-backend/internal/domain"
+	"github.com/itujun/paysim-backend/pkg/randtoken"
+)
+
+func newTestService(cfg Config) (*Service, *fakeUserRepo) {
+	repo := newFakeUserRepo()
+	return NewService(repo, fakeHasher{}, cfg), repo
+}
+
+func TestRegisterUser_Success(t *testing.T) {
+	svc, repo := newTestService(Config{})
+
+	u, err := svc.RegisterUser(context.Background(), RegisterUserInput{Email: "  Budi@Mail.COM ", Password: "rahasia123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Email != "budi@mail.com" {
+		t.Errorf("email tidak dinormalisasi: %q", u.Email)
+	}
+	if u.Role != domain.RoleUser || u.PasswordHash != "hashed:rahasia123" {
+		t.Errorf("role/hash salah: %+v", u)
+	}
+	if !repo.wallets[u.ID] {
+		t.Error("wallet tidak ikut dibuat")
+	}
+}
+
+func TestRegisterUser_DuplicateEmailCaseInsensitive(t *testing.T) {
+	svc, _ := newTestService(Config{})
+	ctx := context.Background()
+
+	if _, err := svc.RegisterUser(ctx, RegisterUserInput{Email: "budi@mail.com", Password: "rahasia123"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := svc.RegisterUser(ctx, RegisterUserInput{Email: "BUDI@mail.com", Password: "rahasia123"})
+	if !errors.Is(err, domain.ErrEmailAlreadyExists) {
+		t.Fatalf("err = %v; want ErrEmailAlreadyExists", err)
+	}
+}
+
+func TestRegisterUser_Validation(t *testing.T) {
+	cases := []struct {
+		name, email, password, field string
+	}{
+		{"email kosong", "", "rahasia123", "email"},
+		{"email tanpa @", "budi.mail.com", "rahasia123", "email"},
+		{"email dengan display name", "Budi <budi@mail.com>", "rahasia123", "email"},
+		{"email terlalu panjang", strings.Repeat("a", 250) + "@x.id", "rahasia123", "email"},
+		{"password pendek", "budi@mail.com", "abc123", "password"},
+		{"password tanpa angka", "budi@mail.com", "rahasiasekali", "password"},
+		{"password tanpa huruf", "budi@mail.com", "1234567890", "password"},
+		{"password terlalu panjang", "budi@mail.com", strings.Repeat("a1", 65), "password"},
+		{"dua field salah → field pertama", "salah", "pendek", "email"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, repo := newTestService(Config{})
+			_, err := svc.RegisterUser(context.Background(), RegisterUserInput{Email: tc.email, Password: tc.password})
+
+			var ve *ValidationError
+			if !errors.As(err, &ve) || !errors.Is(err, ErrValidation) || ve.Field != tc.field {
+				t.Fatalf("err = %v; want ValidationError field %q", err, tc.field)
+			}
+			if len(repo.users) != 0 {
+				t.Fatal("input tidak valid tidak boleh sampai ke repository")
+			}
+		})
+	}
+}
+
+func TestRegisterUser_PasswordLengthCountsRunes(t *testing.T) {
+	svc, _ := newTestService(Config{})
+	// 8 rune tapi 16 byte — harus lolos (batas dihitung per karakter, bukan byte).
+	if _, err := svc.RegisterUser(context.Background(), RegisterUserInput{Email: "a@b.id", Password: "ééééééé1"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRegisterUser_RepositoryErrorPropagates(t *testing.T) {
+	svc, repo := newTestService(Config{})
+	repo.err = errors.New("db down")
+	if _, err := svc.RegisterUser(context.Background(), RegisterUserInput{Email: "a@b.id", Password: "rahasia123"}); !errors.Is(err, repo.err) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func validMerchantInput() RegisterMerchantInput {
+	return RegisterMerchantInput{
+		Email:        "Toko@Mail.com",
+		Password:     "rahasia123",
+		BusinessName: "  Toko Maju  ",
+		CallbackURL:  "https://toko.id/webhook",
+	}
+}
+
+func TestRegisterMerchant_Success(t *testing.T) {
+	svc, repo := newTestService(Config{RequireHTTPSCallback: true})
+
+	res, err := svc.RegisterMerchant(context.Background(), validMerchantInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.User.Role != domain.RoleMerchant || res.User.Email != "toko@mail.com" {
+		t.Errorf("user salah: %+v", res.User)
+	}
+	if res.Merchant.UserID != res.User.ID || res.Merchant.BusinessName != "Toko Maju" {
+		t.Errorf("merchant salah: %+v", res.Merchant)
+	}
+	if !strings.HasPrefix(res.APIKey, apiKeyPrefix) {
+		t.Errorf("API key tanpa prefix: %q", res.APIKey)
+	}
+	// Yang tersimpan hanya hash; hash harus cocok dengan plaintext yang dikembalikan.
+	stored := repo.merchants[res.Merchant.ID]
+	if stored.APIKeyHash != randtoken.Hash(res.APIKey) || strings.Contains(stored.APIKeyHash, res.APIKey) {
+		t.Error("API key hash tidak sesuai / plaintext tersimpan")
+	}
+}
+
+func TestRegisterMerchant_APIKeyUnique(t *testing.T) {
+	svc, _ := newTestService(Config{})
+	ctx := context.Background()
+	a, b := validMerchantInput(), validMerchantInput()
+	b.Email = "lain@mail.com"
+
+	ra, err1 := svc.RegisterMerchant(ctx, a)
+	rb, err2 := svc.RegisterMerchant(ctx, b)
+	if err1 != nil || err2 != nil || ra.APIKey == rb.APIKey {
+		t.Fatalf("API key harus unik: %v %v", err1, err2)
+	}
+}
+
+func TestRegisterMerchant_Validation(t *testing.T) {
+	cases := []struct {
+		name   string
+		cfg    Config
+		mutate func(*RegisterMerchantInput)
+		field  string
+	}{
+		{"business name kosong", Config{}, func(in *RegisterMerchantInput) { in.BusinessName = "   " }, "business_name"},
+		{"business name terlalu panjang", Config{}, func(in *RegisterMerchantInput) { in.BusinessName = strings.Repeat("x", 101) }, "business_name"},
+		{"callback kosong", Config{}, func(in *RegisterMerchantInput) { in.CallbackURL = "" }, "callback_url"},
+		{"callback relatif", Config{}, func(in *RegisterMerchantInput) { in.CallbackURL = "/webhook" }, "callback_url"},
+		{"callback ftp", Config{}, func(in *RegisterMerchantInput) { in.CallbackURL = "ftp://toko.id/x" }, "callback_url"},
+		{"callback dengan kredensial", Config{}, func(in *RegisterMerchantInput) { in.CallbackURL = "https://u:p@toko.id/x" }, "callback_url"},
+		{"callback http di production", Config{RequireHTTPSCallback: true}, func(in *RegisterMerchantInput) { in.CallbackURL = "http://toko.id/x" }, "callback_url"},
+		{"password lemah", Config{}, func(in *RegisterMerchantInput) { in.Password = "lemah" }, "password"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, repo := newTestService(tc.cfg)
+			in := validMerchantInput()
+			tc.mutate(&in)
+
+			_, err := svc.RegisterMerchant(context.Background(), in)
+			var ve *ValidationError
+			if !errors.As(err, &ve) || ve.Field != tc.field {
+				t.Fatalf("err = %v; want ValidationError field %q", err, tc.field)
+			}
+			if len(repo.users) != 0 {
+				t.Fatal("input tidak valid tidak boleh sampai ke repository")
+			}
+		})
+	}
+}
+
+func TestRegisterMerchant_HTTPCallbackAllowedOutsideProduction(t *testing.T) {
+	svc, _ := newTestService(Config{RequireHTTPSCallback: false})
+	in := validMerchantInput()
+	in.CallbackURL = "http://localhost:9000/webhook"
+	if _, err := svc.RegisterMerchant(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+}

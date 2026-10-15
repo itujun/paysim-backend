@@ -10,6 +10,7 @@ import (
 
 const (
 	CodeBadRequest       = "BAD_REQUEST"
+	CodeValidation       = "VALIDATION_ERROR"
 	CodeUnauthorized     = "UNAUTHORIZED"
 	CodeForbidden        = "FORBIDDEN"
 	CodeNotFound         = "NOT_FOUND"
