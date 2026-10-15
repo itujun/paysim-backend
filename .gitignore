@@ -1,0 +1,45 @@
+# =========================================================================
+# Gitignore untuk Tech Stack: Go + Gin + SQLC + pgx/v5 + PostgreSQL + Redis
+# =========================================================================
+
+# Binaries / Hasil Kompilasi Go
+[Dd]ebug/
+dist/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+bin/
+__debug_bin
+app
+main
+
+# Konfigurasi & Variabel lingkungan
+.env
+.env.*
+!.env.example
+config.yaml
+config.json
+
+# Database & Cache Artifacts (PostgreSQL & Redis local)
+postgres-data/
+redis-data/
+dump.rdb
+*.db
+*.db-journal
+
+# File Log & Pengujian
+*.log
+*.out
+*.test
+*.prof
+coverage.txt
+
+# File Sistem Operasi & IDE (VS Code / GoLand)
+.DS_Store
+.vscode/
+!.vscode/extensions.json
+*.code-workspace
+.idea/
+*.iml
