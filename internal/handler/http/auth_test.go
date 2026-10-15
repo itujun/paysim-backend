@@ -190,7 +190,7 @@ func TestRegisterHandler_Errors(t *testing.T) {
 		{"body kosong", "/api/auth/register", ``, nil, 400, response.CodeBadRequest},
 		{"tipe field salah", "/api/auth/register", `{"email":123}`, nil, 400, response.CodeBadRequest},
 		{"body > 64 KiB", "/api/auth/register", `{"email":"` + strings.Repeat("a", 70<<10) + `"}`, nil, 400, response.CodeBadRequest},
-		{"validasi usecase", "/api/auth/register", validUser, &auth.ValidationError{Field: "password", Message: "lemah"}, 400, response.CodeValidation},
+		{"validasi usecase", "/api/auth/register", validUser, &domain.ValidationError{Field: "password", Message: "lemah"}, 400, response.CodeValidation},
 		{"email duplikat", "/api/auth/register", validUser, domain.ErrEmailAlreadyExists, 409, response.CodeEmailAlreadyExists},
 		{"error internal", "/api/auth/register", validUser, errors.New("db down"), 500, response.CodeInternal},
 		{"client batal", "/api/auth/register", validUser, context.Canceled, 499, response.CodeClientClosed},
@@ -198,11 +198,11 @@ func TestRegisterHandler_Errors(t *testing.T) {
 		{"merchant client batal", "/api/auth/register/merchant", validUser, context.Canceled, 499, response.CodeClientClosed},
 		{"login kredensial salah", "/api/auth/login", validUser, auth.ErrInvalidCredentials, 401, response.CodeInvalidCredentials},
 		{"login akun nonaktif", "/api/auth/login", validUser, domain.ErrAccountInactive, 403, response.CodeAccountInactive},
-		{"login field kosong", "/api/auth/login", validUser, &auth.ValidationError{Field: "credentials", Message: "x"}, 400, response.CodeValidation},
+		{"login field kosong", "/api/auth/login", validUser, &domain.ValidationError{Field: "credentials", Message: "x"}, 400, response.CodeValidation},
 		{"login JSON rusak", "/api/auth/login", `{`, nil, 400, response.CodeBadRequest},
 		{"login antrean hashing lewat deadline", "/api/auth/login", validUser, context.DeadlineExceeded, 503, response.CodeUnavailable},
 		{"merchant email duplikat", "/api/auth/register/merchant", validUser, domain.ErrEmailAlreadyExists, 409, response.CodeEmailAlreadyExists},
-		{"merchant validasi", "/api/auth/register/merchant", validUser, &auth.ValidationError{Field: "callback_url", Message: "x"}, 400, response.CodeValidation},
+		{"merchant validasi", "/api/auth/register/merchant", validUser, &domain.ValidationError{Field: "callback_url", Message: "x"}, 400, response.CodeValidation},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -275,7 +275,7 @@ func (h *AuthHandler) writeRefreshCookie(c *gin.Context, value string, expires t
 // antrean hashing lewat deadline) → 499/503, bukan 500. Error tak dikenal → 500,
 // detailnya dicatat ke log (via c.Error) tapi tidak dibocorkan ke client.
 func writeAuthError(c *gin.Context, err error) {
-	var ve *auth.ValidationError
+	var ve *domain.ValidationError
 	switch {
 	case errors.As(err, &ve):
 		response.Error(c, http.StatusBadRequest, response.CodeValidation, ve.Error())

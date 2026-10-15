@@ -1,30 +1,14 @@
 package auth
 
 import (
-	"errors"
-	"fmt"
 	"net/mail"
 	"net/url"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/itujun/paysim-backend/internal/domain"
 )
-
-// ErrValidation membungkus semua kegagalan validasi input; handler memetakannya ke 400.
-var ErrValidation = errors.New("validasi gagal")
-
-// ValidationError membawa field yang salah agar pesan ke client spesifik.
-type ValidationError struct {
-	Field   string
-	Message string
-}
-
-func (e *ValidationError) Error() string { return e.Field + ": " + e.Message }
-func (e *ValidationError) Unwrap() error { return ErrValidation }
-
-func invalid(field, format string, args ...any) error {
-	return &ValidationError{Field: field, Message: fmt.Sprintf(format, args...)}
-}
 
 const (
 	maxEmailLen       = 254 // batas praktis RFC 5321
@@ -53,12 +37,12 @@ func normalizeEmail(email string) string {
 
 func validateEmail(email string) error {
 	if email == "" {
-		return invalid("email", "wajib diisi")
+		return domain.Invalid("email", "wajib diisi")
 	}
 	// Address harus sama persis dengan input: menolak bentuk "Nama <a@b.c>".
 	addr, err := mail.ParseAddress(email)
 	if err != nil || addr.Address != email || len(email) > maxEmailLen {
-		return invalid("email", "format email tidak valid")
+		return domain.Invalid("email", "format email tidak valid")
 	}
 	return nil
 }
@@ -66,7 +50,7 @@ func validateEmail(email string) error {
 func validatePassword(pw string) error {
 	n := utf8.RuneCountInString(pw)
 	if n < minPasswordLen || n > maxPasswordLen {
-		return invalid("password", "panjang harus %d-%d karakter", minPasswordLen, maxPasswordLen)
+		return domain.Invalid("password", "panjang harus %d-%d karakter", minPasswordLen, maxPasswordLen)
 	}
 	var hasLetter, hasDigit bool
 	for _, r := range pw {
@@ -74,14 +58,14 @@ func validatePassword(pw string) error {
 		hasDigit = hasDigit || unicode.IsDigit(r)
 	}
 	if !hasLetter || !hasDigit {
-		return invalid("password", "harus mengandung huruf dan angka")
+		return domain.Invalid("password", "harus mengandung huruf dan angka")
 	}
 	return nil
 }
 
 func validateBusinessName(name string) error {
 	if name == "" || utf8.RuneCountInString(name) > maxBusinessName {
-		return invalid("business_name", "wajib diisi, maksimal %d karakter", maxBusinessName)
+		return domain.Invalid("business_name", "wajib diisi, maksimal %d karakter", maxBusinessName)
 	}
 	return nil
 }
@@ -89,7 +73,7 @@ func validateBusinessName(name string) error {
 func (s *Service) validateCallbackURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || len(raw) > maxCallbackURLLen || u.User != nil {
-		return invalid("callback_url", "harus URL absolut yang valid")
+		return domain.Invalid("callback_url", "harus URL absolut yang valid")
 	}
 	switch {
 	case u.Scheme == "https":
@@ -97,8 +81,8 @@ func (s *Service) validateCallbackURL(raw string) error {
 	case u.Scheme == "http" && !s.cfg.RequireHTTPSCallback:
 		return nil
 	case u.Scheme == "http":
-		return invalid("callback_url", "wajib https")
+		return domain.Invalid("callback_url", "wajib https")
 	default:
-		return invalid("callback_url", "skema harus http atau https")
+		return domain.Invalid("callback_url", "skema harus http atau https")
 	}
 }

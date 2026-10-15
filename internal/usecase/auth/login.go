@@ -37,7 +37,7 @@ type Session struct {
 // yang memulai sesi (family) baru.
 func (s *Service) Login(ctx context.Context, in LoginInput) (*Session, error) {
 	if in.Email == "" || in.Password == "" {
-		return nil, invalid("credentials", "email dan password wajib diisi")
+		return nil, domain.Invalid("credentials", "email dan password wajib diisi")
 	}
 	// Password > batas register mustahil benar → tolak tanpa Argon2 (cegah hashing input raksasa).
 	// Tidak membocorkan apa pun: berlaku sama untuk email terdaftar maupun tidak.

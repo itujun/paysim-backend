@@ -118,8 +118,8 @@ func TestLogin_InputGuards(t *testing.T) {
 	registerTestUser(t, e, "budi@mail.com", "rahasia123")
 
 	for _, in := range []LoginInput{{Email: "", Password: "x"}, {Email: "budi@mail.com", Password: ""}} {
-		if _, err := e.svc.Login(context.Background(), in); !errors.Is(err, ErrValidation) {
-			t.Errorf("%+v: err = %v; want ErrValidation", in, err)
+		if _, err := e.svc.Login(context.Background(), in); !errors.Is(err, domain.ErrValidation) {
+			t.Errorf("%+v: err = %v; want domain.ErrValidation", in, err)
 		}
 	}
 
@@ -202,12 +202,5 @@ func TestNewService_FailsWhenDummyHashFails(t *testing.T) {
 	svc, err := NewService(Deps{Hasher: &fakeHasher{hashErr: boom}}, Config{})
 	if !errors.Is(err, boom) || svc != nil {
 		t.Fatalf("NewService = %v, %v; want error", svc, err)
-	}
-}
-
-func TestValidationError_Message(t *testing.T) {
-	ve := &ValidationError{Field: "password", Message: "terlalu pendek"}
-	if ve.Error() != "password: terlalu pendek" || !errors.Is(ve, ErrValidation) {
-		t.Fatalf("Error() = %q, Is(ErrValidation) = %v", ve.Error(), errors.Is(ve, ErrValidation))
 	}
 }

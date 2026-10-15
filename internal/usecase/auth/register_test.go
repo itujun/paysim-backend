@@ -101,8 +101,8 @@ func TestRegisterUser_Validation(t *testing.T) {
 			svc, repo := newTestService(t, Config{})
 			_, err := svc.RegisterUser(context.Background(), RegisterUserInput{Email: tc.email, Password: tc.password})
 
-			var ve *ValidationError
-			if !errors.As(err, &ve) || !errors.Is(err, ErrValidation) || ve.Field != tc.field {
+			var ve *domain.ValidationError
+			if !errors.As(err, &ve) || !errors.Is(err, domain.ErrValidation) || ve.Field != tc.field {
 				t.Fatalf("err = %v; want ValidationError field %q", err, tc.field)
 			}
 			if repo.Count() != 0 {
@@ -196,7 +196,7 @@ func TestRegisterMerchant_Validation(t *testing.T) {
 			tc.mutate(&in)
 
 			_, err := svc.RegisterMerchant(context.Background(), in)
-			var ve *ValidationError
+			var ve *domain.ValidationError
 			if !errors.As(err, &ve) || ve.Field != tc.field {
 				t.Fatalf("err = %v; want ValidationError field %q", err, tc.field)
 			}
