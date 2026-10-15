@@ -1,0 +1,15 @@
+-- created_at/updated_at dari Go (domain.NewTopup): created_at juga start_time masa berlaku
+-- sesi pembayaran di gateway, jadi harus sama persis dengan yang dikirim ke Midtrans.
+-- name: CreateTopup :exec
+INSERT INTO topups (id, wallet_id, order_id, amount, status, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $6);
+
+-- Transisi bersyarat (status = 'pending') dalam satu statement: aman terhadap notifikasi
+-- webhook yang mengubah status bersamaan, tanpa transaksi/lock eksplisit.
+-- name: AttachTopupPayment :execrows
+UPDATE topups SET snap_token = @snap_token::text, redirect_url = @redirect_url::text, updated_at = now()
+WHERE id = @id AND status = 'pending';
+
+-- name: MarkTopupFailed :execrows
+UPDATE topups SET status = 'failed', updated_at = now()
+WHERE id = $1 AND status = 'pending';

@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/itujun/paysim-backend/internal/config"
+	"github.com/itujun/paysim-backend/internal/external/midtrans"
 	httphandler "github.com/itujun/paysim-backend/internal/handler/http"
 	"github.com/itujun/paysim-backend/internal/repository/postgres"
 	"github.com/itujun/paysim-backend/internal/repository/redis"
@@ -73,7 +74,17 @@ func run() error {
 		return err
 	}
 
-	walletSvc := wallet.NewService(wallet.Deps{Wallets: postgres.NewWalletReader(pool), Tx: postgres.NewTxManager(pool)})
+	walletSvc := wallet.NewService(wallet.Deps{
+		Wallets: postgres.NewWalletReader(pool),
+		Tx:      postgres.NewTxManager(pool),
+		Topups:  postgres.NewTopupRepository(pool),
+		Gateway: midtrans.New(midtrans.Config{
+			ServerKey:       cfg.Midtrans.ServerKey,
+			Production:      cfg.Midtrans.IsProduction(),
+			NotificationURL: cfg.Midtrans.NotificationURL,
+			Timeout:         cfg.Midtrans.Timeout,
+		}),
+	})
 
 	if cfg.App.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)

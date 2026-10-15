@@ -29,6 +29,7 @@ type Ledger struct {
 	mu      sync.Mutex
 	wallets map[uuid.UUID]domain.Wallet
 	entries []domain.Transaction // append-only, urut sesuai insert
+	topups  map[uuid.UUID]domain.Topup
 }
 
 var (
@@ -42,7 +43,7 @@ var (
 )
 
 func NewLedger() *Ledger {
-	return &Ledger{wallets: map[uuid.UUID]domain.Wallet{}}
+	return &Ledger{wallets: map[uuid.UUID]domain.Wallet{}, topups: map[uuid.UUID]domain.Topup{}}
 }
 
 func (l *Ledger) WithinTx(ctx context.Context, fn func(ctx context.Context, r domain.Repos) error) error {

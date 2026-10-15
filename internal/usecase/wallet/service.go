@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -19,15 +20,24 @@ var ErrWalletMissing = errors.New("wallet: user tidak punya wallet (inkonsistens
 type Deps struct {
 	Wallets domain.WalletReader
 	Tx      domain.TxManager
+	Topups  domain.TopupRepository
+	Gateway domain.TopupGateway
+	Now     func() time.Time // nil = time.Now; diganti di test
 }
 
 type Service struct {
 	wallets domain.WalletReader
 	tx      domain.TxManager
+	topups  domain.TopupRepository
+	gateway domain.TopupGateway
+	now     func() time.Time
 }
 
 func NewService(d Deps) *Service {
-	return &Service{wallets: d.Wallets, tx: d.Tx}
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	return &Service{wallets: d.Wallets, tx: d.Tx, topups: d.Topups, gateway: d.Gateway, now: d.Now}
 }
 
 // GetBalance membaca saldo langsung dari DB (tanpa cache) agar selalu real-time setelah

@@ -38,6 +38,9 @@ const (
 	CodeSelfTransfer         = "SELF_TRANSFER"
 	CodeInsufficientBalance  = "INSUFFICIENT_BALANCE"
 	CodeBalanceLimitExceeded = "BALANCE_LIMIT_EXCEEDED"
+
+	// 502: server PaySim sehat, payment gateway hulu (Midtrans) yang gagal.
+	CodePaymentGatewayError = "PAYMENT_GATEWAY_ERROR"
 )
 
 // StatusClientClosedRequest (499, konvensi nginx): client memutus koneksi sebelum

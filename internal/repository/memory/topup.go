@@ -1,0 +1,100 @@
+package memory
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/itujun/paysim-backend/internal/domain"
+)
+
+var (
+	errTopupOrderIDUnique = errors.New("memory: melanggar UNIQUE topups.order_id")
+	errTopupCheck         = errors.New("memory: melanggar CHECK topups")
+	errTopupWalletFK      = errors.New("memory: melanggar FK topups.wallet_id")
+)
+
+// TopupRepository menyimpan top-up di Ledger yang sama dengan wallet (FK wallet_id ikut
+// diperiksa). Meniru constraint migrasi 000007 dan transisi bersyarat status = 'pending'.
+type TopupRepository struct {
+	l *Ledger
+}
+
+var _ domain.TopupRepository = TopupRepository{}
+
+func (l *Ledger) Topups() TopupRepository { return TopupRepository{l: l} }
+
+func (r TopupRepository) Create(ctx context.Context, t domain.Topup) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.l.mu.Lock()
+	defer r.l.mu.Unlock()
+	switch {
+	case t.Amount <= 0 || t.Amount%100 != 0, len(t.OrderID) == 0, len(t.OrderID) > 50,
+		!slices.Contains(domain.TopupStatuses(), t.Status), (t.Status == domain.TopupSuccess) != (t.SettledAt != nil):
+		return fmt.Errorf("%w: %+v", errTopupCheck, t)
+	}
+	if _, ok := r.l.wallets[t.WalletID]; !ok {
+		return errTopupWalletFK
+	}
+	for _, x := range r.l.topups {
+		if x.OrderID == t.OrderID {
+			return errTopupOrderIDUnique
+		}
+	}
+	r.l.topups[t.ID] = t
+	return nil
+}
+
+func (r TopupRepository) AttachPayment(ctx context.Context, id uuid.UUID, p domain.GatewayPayment) error {
+	return r.updatePending(ctx, id, func(t *domain.Topup) {
+		t.SnapToken, t.RedirectURL = new(p.Token), new(p.RedirectURL)
+	})
+}
+
+func (r TopupRepository) MarkFailed(ctx context.Context, id uuid.UUID) error {
+	return r.updatePending(ctx, id, func(t *domain.Topup) { t.Status = domain.TopupFailed })
+}
+
+// updatePending setara UPDATE ... WHERE id = $1 AND status = 'pending' (0 baris → ErrNotFound).
+func (r TopupRepository) updatePending(ctx context.Context, id uuid.UUID, fn func(*domain.Topup)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.l.mu.Lock()
+	defer r.l.mu.Unlock()
+	t, ok := r.l.topups[id]
+	if !ok || t.Status != domain.TopupPending {
+		return fmt.Errorf("memory: topup %s: %w", id, domain.ErrNotFound)
+	}
+	fn(&t)
+	t.UpdatedAt = time.Now()
+	r.l.topups[id] = t
+	return nil
+}
+
+// Get (helper test, setara SELECT manual) mengembalikan top-up by ID.
+func (r TopupRepository) Get(id uuid.UUID) (domain.Topup, bool) {
+	r.l.mu.Lock()
+	defer r.l.mu.Unlock()
+	t, ok := r.l.topups[id]
+	return t, ok
+}
+
+// All (helper test) mengembalikan semua top-up, urut pembuatan (ID UUIDv7 monoton).
+func (r TopupRepository) All() []domain.Topup {
+	r.l.mu.Lock()
+	defer r.l.mu.Unlock()
+	out := make([]domain.Topup, 0, len(r.l.topups))
+	for _, t := range r.l.topups {
+		out = append(out, t)
+	}
+	slices.SortFunc(out, func(a, b domain.Topup) int { return bytes.Compare(a.ID[:], b.ID[:]) })
+	return out
+}

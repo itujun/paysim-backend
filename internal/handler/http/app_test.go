@@ -28,6 +28,7 @@ type testApp struct {
 	ledger  *memory.Ledger // store wallet bersama: wallet hasil register ada di sini
 	refresh *memory.RefreshTokenRepository
 	tokens  *accesstoken.Manager
+	gateway *stubGateway // pengganti Midtrans; satu-satunya I/O eksternal
 }
 
 func newTestApp(t *testing.T) *testApp {
@@ -39,6 +40,8 @@ func newTestApp(t *testing.T) *testApp {
 	// Argon2 asli dengan parameter ringan agar test cepat; format & alurnya identik production.
 	hasher := password.NewHasher(password.Params{Memory: 64, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32}, 0)
 
+	gateway := &stubGateway{}
+
 	svc, err := auth.NewService(auth.Deps{Users: users, RefreshTokens: refresh, Hasher: hasher, Tokens: tokens},
 		auth.Config{RefreshTTL: 7 * 24 * time.Hour})
 	if err != nil {
@@ -49,10 +52,12 @@ func newTestApp(t *testing.T) *testApp {
 			Logger: zap.NewNop(),
 			Health: NewHealthHandler(nil),
 			Auth:   NewAuthHandler(svc, CookieConfig{Secure: true}),
-			Wallet: NewWalletHandler(wallet.NewService(wallet.Deps{Wallets: ledger, Tx: ledger})),
+			Wallet: NewWalletHandler(wallet.NewService(wallet.Deps{
+				Wallets: ledger, Tx: ledger, Topups: ledger.Topups(), Gateway: gateway,
+			})),
 			Tokens: tokens,
 		}),
-		users: users, ledger: ledger, refresh: refresh, tokens: tokens,
+		users: users, ledger: ledger, refresh: refresh, tokens: tokens, gateway: gateway,
 	}
 }
 

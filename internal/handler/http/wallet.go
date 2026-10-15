@@ -19,6 +19,7 @@ import (
 type WalletService interface {
 	GetBalance(ctx context.Context, userID uuid.UUID) (domain.Wallet, error)
 	Transfer(ctx context.Context, in wallet.TransferInput) (wallet.TransferResult, error)
+	CreateTopup(ctx context.Context, in wallet.TopupInput) (wallet.TopupResult, error)
 }
 
 type WalletHandler struct {
@@ -117,6 +118,59 @@ func (h *WalletHandler) Transfer(c *gin.Context) {
 	})
 }
 
+// topupRequest: hanya nominal (string desimal). Wallet tujuan selalu milik pemilik token.
+type topupRequest struct {
+	Amount domain.Money `json:"amount"`
+}
+
+type topupResponse struct {
+	TopupID     uuid.UUID          `json:"topup_id"`
+	OrderID     string             `json:"order_id"`
+	Amount      domain.Money       `json:"amount"`
+	Status      domain.TopupStatus `json:"status"`
+	SnapToken   string             `json:"snap_token"`   // untuk popup snap.js
+	RedirectURL string             `json:"redirect_url"` // halaman pembayaran Midtrans
+	ExpiresAt   time.Time          `json:"expires_at"`
+	Currency    string             `json:"currency"`
+}
+
+// Topup godoc: POST /api/wallet/topup — membuat top-up via Midtrans Snap. Saldo BELUM bertambah:
+// client diarahkan ke redirect_url, wallet di-credit setelah webhook Midtrans terverifikasi.
+func (h *WalletHandler) Topup(c *gin.Context) {
+	p, ok := middleware.PrincipalFrom(c)
+	if !ok {
+		_ = c.Error(errors.New("WalletHandler.Topup dipasang tanpa middleware.Auth"))
+		response.InternalError(c)
+		return
+	}
+	var req topupRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	res, err := h.svc.CreateTopup(c.Request.Context(), wallet.TopupInput{UserID: p.UserID, Amount: req.Amount})
+	if err != nil {
+		writeWalletError(c, err)
+		return
+	}
+	t := res.Topup
+	if t.SnapToken == nil || t.RedirectURL == nil {
+		_ = c.Error(errors.New("CreateTopup sukses tanpa sesi pembayaran"))
+		response.InternalError(c)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	response.Data(c, http.StatusCreated, topupResponse{
+		TopupID:     t.ID,
+		OrderID:     t.OrderID,
+		Amount:      t.Amount,
+		Status:      t.Status,
+		SnapToken:   *t.SnapToken,
+		RedirectURL: *t.RedirectURL,
+		ExpiresAt:   res.ExpiresAt.UTC(),
+		Currency:    currencyIDR,
+	})
+}
+
 // writeWalletError memetakan error usecase wallet ke HTTP. wallet.ErrWalletMissing & error tak
 // dikenal → 500 (dicatat ERROR lewat c.Error), detail tidak dibocorkan ke client.
 func writeWalletError(c *gin.Context, err error) {
@@ -132,6 +186,10 @@ func writeWalletError(c *gin.Context, err error) {
 		response.Error(c, http.StatusUnprocessableEntity, response.CodeBalanceLimitExceeded, "Transfer melebihi batas saldo wallet tujuan")
 	case errors.Is(err, domain.ErrAccountInactive):
 		response.Error(c, http.StatusForbidden, response.CodeAccountInactive, "Akun dinonaktifkan")
+	case errors.Is(err, domain.ErrGatewayUnavailable):
+		_ = c.Error(err) // detail Midtrans hanya di log, tidak dibocorkan ke client
+		response.Error(c, http.StatusBadGateway, response.CodePaymentGatewayError,
+			"Layanan pembayaran sedang bermasalah, coba lagi beberapa saat lagi")
 	case response.ContextError(c, err):
 	default:
 		_ = c.Error(err)

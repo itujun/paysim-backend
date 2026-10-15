@@ -40,6 +40,7 @@ var routePolicy = map[string]access{
 	"POST /api/auth/logout-all":        authenticated,
 	"GET /api/wallet/balance":          {roles: []domain.Role{domain.RoleUser}},
 	"POST /api/wallet/transfer":        {roles: []domain.Role{domain.RoleUser}},
+	"POST /api/wallet/topup":           {roles: []domain.Role{domain.RoleUser}},
 }
 
 func registeredRoutes(t *testing.T, h http.Handler) []string {
