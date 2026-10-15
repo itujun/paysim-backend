@@ -15,6 +15,9 @@ type Money int64
 
 const maxIntDigits = 16
 
+// MaxMoney adalah nominal terbesar yang bisa di-parse (9999999999999999.99).
+const MaxMoney Money = 999_999_999_999_999_999
+
 var ErrInvalidMoney = errors.New("domain: format nominal tidak valid")
 
 // ParseMoney mengubah string desimal ("15000", "15000.5", "-0.25") menjadi Money.

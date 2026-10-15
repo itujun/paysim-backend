@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createWallet = `-- name: CreateWallet :one
@@ -28,4 +29,73 @@ func (q *Queries) CreateWallet(ctx context.Context, userID uuid.UUID) (Wallet, e
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const getWalletByUserID = `-- name: GetWalletByUserID :one
+SELECT id, user_id, balance, created_at, updated_at FROM wallets WHERE user_id = $1
+`
+
+func (q *Queries) GetWalletByUserID(ctx context.Context, userID uuid.UUID) (Wallet, error) {
+	row := q.db.QueryRow(ctx, getWalletByUserID, userID)
+	var i Wallet
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Balance,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const lockWalletsByIDs = `-- name: LockWalletsByIDs :many
+SELECT id, user_id, balance, created_at, updated_at FROM wallets WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE
+`
+
+// Mengunci beberapa wallet sekaligus. ORDER BY id membuat lock diambil berurutan ID naik
+// (LockRows berjalan di atas Sort), apa pun urutan input — dua transfer berlawanan arah
+// (A→B dan B→A) mengunci dalam urutan sama sehingga tidak bisa deadlock.
+func (q *Queries) LockWalletsByIDs(ctx context.Context, ids []uuid.UUID) ([]Wallet, error) {
+	rows, err := q.db.Query(ctx, lockWalletsByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Wallet{}
+	for rows.Next() {
+		var i Wallet
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Balance,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateWalletBalance = `-- name: UpdateWalletBalance :execrows
+UPDATE wallets SET balance = $2, updated_at = now() WHERE id = $1
+`
+
+type UpdateWalletBalanceParams struct {
+	ID      uuid.UUID
+	Balance pgtype.Numeric
+}
+
+// Saldo absolut dihitung di Go dari baris yang sudah dikunci (aturan Debit/Credit di domain).
+// CHECK (balance >= 0) tetap jadi lapisan pertahanan kedua.
+func (q *Queries) UpdateWalletBalance(ctx context.Context, arg UpdateWalletBalanceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateWalletBalance, arg.ID, arg.Balance)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

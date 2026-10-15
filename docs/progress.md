@@ -2,7 +2,7 @@
 
 *Jembatan antar sesi. Baca di awal sesi, perbarui di commit yang sama dengan task yang diselesaikan. Ringkas: posisi, keputusan + alasan, isu terbuka. Detail perubahan ada di `git log --grep "T<id>"`.*
 
-**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — modul Auth & RBAC (T1.1–T1.7) selesai → berikutnya T1.8 (domain `Wallet` + `Transaction`)
+**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — Auth & RBAC (T1.1–T1.7) + fondasi wallet/ledger (T1.8) selesai → berikutnya T1.9 (get balance)
 
 ## Status Task
 
@@ -33,6 +33,7 @@
 | T1.5 | Middleware JWT + RBAC (`middleware.Auth`, `RequireRole`) + `GET /api/auth/me` | ✅ | `f9cc73b` |
 | T1.6 | Logout — `POST /api/auth/logout` (sesi ini) + `POST /api/auth/logout-all` (semua perangkat) | ✅ | `8deb75b` |
 | T1.7 | Test alur auth: alur lengkap via HTTPS + cookie jar, matriks RBAC, matriks cookie; coverage `usecase/auth` 100% | ✅ | `215b8bf` |
+| T1.8 | Domain `Wallet` + `Transaction` (ledger), `TxManager`, migrasi `000006_create_transactions`, sqlc, contract test `repotest` | ✅ | — |
 
 **Rencana auth yang disepakati:** access token JWT HS256 15 menit (`sub`, `role`, `iss`, `aud`, `jti`); refresh token opaque 32 byte acak, disimpan sebagai SHA-256, TTL 7 hari, rotasi dalam satu tx `FOR UPDATE`, reuse token ter-revoke → revoke seluruh family. Password Argon2id (m=19MiB, t=2, p=1, format PHC); API key merchant SHA-256 (perlu lookup via index UNIQUE). Register user/merchant atomik (users + wallets / users + merchants) di repository. Email duplikat → `409 EMAIL_ALREADY_EXISTS` (409 = konflik state, dibedakan lewat `error.code`). Refresh token dikirim via **cookie httpOnly** (`Secure; SameSite=Strict; Path=/api/auth`), access token di JSON body.
 
@@ -83,6 +84,14 @@
 | Package `internal/repository/memory`: implementasi in-memory interface domain (memakai aturan domain yang sama); fake di `usecase/auth` kini pembungkus tipis + hook error | Satu implementasi rotasi untuk semua test (sebelumnya terduplikasi), dipakai ulang untuk test handler wallet. Yang hanya terbukti di Postgres (lock, isolasi) tetap T1.18 |
 | Test alur memakai `httptest.NewTLSServer` + `cookiejar` | Cookie diperlakukan seperti browser (Secure, Path, Max-Age=0), bukan sekadar header yang dicek |
 | `routePolicy` di `rbac_test.go` = kontrak hak akses seluruh API; test membaca `gin.Engine.Routes()` dan gagal bila ada route tanpa kebijakan | Route baru yang lupa `Auth`/`RequireRole` ketahuan saat test (dibuktikan mutation test). **Setiap route baru wajib menambah entri** |
+| **Pola transaksi `TxManager.WithinTx(ctx, fn(ctx, Repos))`**, bukan satu method repository per operasi. Usecase menyusun operasi dari primitif (`LockByIDs` → `Debit`/`Credit` → `UpdateBalance` → `Transactions.Insert`). `Rotate` (T1.4) tetap memakai pola lama, tidak dimigrasi | Transfer, top-up, payment, refund memakai primitif yang sama — tanpa ini repo membengkak satu method per kasus dan aturan bisnis bocor ke SQL. `Rotate` sudah teruji (mutation test) dan aturannya sudah di domain |
+| `LockByIDs`, `UpdateBalance`, `Transactions.Insert` hanya ada di `Repos` dari `WithinTx`; di luar tx hanya `domain.WalletReader` (`GetByUserID`). Repo tx tidak diekspor (`walletTxRepo`, `transactionTxRepo`) | Lock di luar tx langsung lepas & entri ledger tanpa perubahan saldo tidak bermakna → salah pakai jadi error kompilasi, bukan bug runtime |
+| Urutan lock kanonik `domain.LockOrder` (dedupe + urut byte) dipakai repo, SQL tetap `ORDER BY id FOR UPDATE` | Aturan anti-deadlock di domain; urutan byte Go identik dengan perbandingan `uuid` Postgres (memcmp), termasuk byte ≥ 0x80 (dikunci test) |
+| `transactions.payment_request_id` nullable **tanpa FK** di `000006`; migrasi pembuat `payment_requests` (Fase 2) wajib `ADD CONSTRAINT ... FOREIGN KEY` (tertulis sebagai komentar SQL + database-design Bagian 7) | `payment_requests` baru ada di Fase 2, sedangkan ledger dibutuhkan sekarang untuk transfer/top-up. Konsekuensi: nomor rencana `payment_requests` jadi `000007` |
+| Aturan saldo di entitas: `Wallet.Debit/Credit` (`ErrInvalidAmount`, `ErrInsufficientBalance`, `ErrMoneyOverflow` di atas `MaxMoney` = batas `ParseMoney`); repo menyimpan saldo absolut hasil hitungan Go dari baris terkunci | Satu sumber aturan; `CHECK (balance >= 0)` tetap lapisan kedua. Cek overflow berbentuk `amount > MaxMoney - balance` agar tidak overflow int64 |
+| `Transaction.Validate` mencerminkan CHECK DB + aturan pemilik per tipe (`payment_in`/`refund_out` hanya merchant, sisanya wallet); dipanggil constructor `NewWalletEntry`/`NewMerchantEntry` **dan** repo sebelum INSERT. `BalanceAfter` diambil dari entitas yang sudah di-Debit/Credit | Entri salah pemilik ditolak sebelum menyentuh DB; snapshot saldo tidak bisa diisi manual secara keliru |
+| Konstanta `TransactionType` & `Role` dicocokkan dengan CHECK di file migrasi (`schema_test.go`) | Konstanta salah eja/hilang ketahuan saat test, bukan saat INSERT di produksi |
+| Contract test `repotest.RunWalletRepoContract` (13 kasus: lock urut, dedupe, ID hilang, rollback error/panic, insert gagal di tengah, FK, ctx batal, Repos bocor, 20 debit serentak) dijalankan ke `memory.Ledger` | Memory & Postgres terbukti setara. Sudah dicoba manual ke Postgres lokal: 13/13 hijau; mutation test — tanpa `FOR UPDATE` 20/20 debit lolos (overdraft), tanpa rollback memory 3 kasus gagal |
 | Helper error di `internal/handler/http/response` | Format `{ "error": { code, message } }` dipakai handler & middleware dari satu tempat |
 
 ## Isu Terbuka
@@ -92,6 +101,10 @@
 - [ ] **Frontend wajib single-flight refresh**: dua `POST /api/auth/refresh` serentak dengan cookie sama → yang kedua dianggap reuse dan sesi dicabut (terverifikasi e2e: 20 serentak → 1 sukses, 19 × 401). Antrekan request lain selama refresh berlangsung
 - [ ] Race logout/logout-all vs `Rotate` (READ COMMITTED): successor token yang di-INSERT konkuren bisa lolos pencabutan family (UPDATE logout menunggu lock baris lama, lalu hanya mengecek ulang baris itu — successor tidak ada di snapshot-nya). Dampak sempit: klien sah tetap menghapus cookie dari respons logout. Uji di T1.18; opsi fix: `FOR UPDATE` baris `users` di kedua jalur (serialisasi per user)
 - [ ] Pembersihan berkala `refresh_tokens` yang expired/revoked (tabel terus bertambah tiap rotasi) — kandidat job di worker Fase 2
+- [ ] **Fase 2 (migrasi `payment_requests`)** — wajib `ALTER TABLE transactions ADD CONSTRAINT fk_transactions_payment_request FOREIGN KEY (payment_request_id) REFERENCES payment_requests(id)`
+- [ ] **Sebelum T1.13** — tabel `topups` (`id`, `wallet_id`, `order_id` UNIQUE, `amount`, `status`) sebagai gerbang idempotensi webhook Midtrans (notifikasi duplikat tidak boleh meng-credit dua kali); `transactions.reference_id` entri top-up menunjuk `topups.id`
+- [ ] **T1.18** — jalankan `repotest.RunWalletRepoContract` ke `postgres.TxManager` + `WalletReader` (testcontainers); fixture butuh seed user+wallet dan query ledger per wallet
+- [ ] **T1.9** — `memory.UserRepository.CreateWithWallet` belum membuat wallet di `memory.Ledger` (masih flag `wallets[user_id]`); hubungkan saat test handler balance butuh user hasil register
 - [ ] Integration test `Rotate` + `FOR UPDATE` di Postgres asli (sekarang terverifikasi e2e manual + fake di unit test) — T1.18 testcontainers
 - [ ] Repo frontend butuh CI (lint → typecheck → build) dan README sendiri
 - [ ] Log internal go-redis masih lewat `log` bawaan Go, belum zap (Fase 4 / T4.4)

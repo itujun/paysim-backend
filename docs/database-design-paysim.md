@@ -261,7 +261,7 @@ CREATE TABLE transactions (
     id UUID PRIMARY KEY DEFAULT uuidv7(),
     wallet_id UUID REFERENCES wallets(id),
     merchant_id UUID REFERENCES merchants(id),
-    payment_request_id UUID REFERENCES payment_requests(id),
+    payment_request_id UUID REFERENCES payment_requests(id), -- FK baru dipasang di migrasi payment_requests (lihat Bagian 7)
     type TEXT NOT NULL CHECK (type IN (
         'topup', 'topup_simulated', 'transfer_in', 'transfer_out',
         'payment_in', 'payment_out', 'refund_in', 'refund_out'
@@ -367,8 +367,8 @@ Mengikuti dependency foreign key, sesuai konvensi `golang-migrate`. Migrasi yang
 3. `000003_create_merchants` ✅
 4. `000004_create_refresh_tokens` ✅
 5. `000005_add_users_email_lower_check` ✅ — sisipan T1.2 (bukan bagian rencana awal)
-6. `000006_create_payment_requests`
-7. `000007_create_transactions`
+6. `000006_create_transactions` ✅ — T1.8, sebelum `payment_requests`: kolom `payment_request_id` sementara tanpa FK
+7. `000007_create_payment_requests` — wajib sekaligus `ALTER TABLE transactions ADD CONSTRAINT fk_transactions_payment_request FOREIGN KEY (payment_request_id) REFERENCES payment_requests(id)`
 8. `000008_create_refunds`
 9. `000009_create_webhook_logs`
 
