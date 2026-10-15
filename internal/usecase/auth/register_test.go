@@ -64,8 +64,8 @@ func TestRegisterUser_Success(t *testing.T) {
 	if u.Role != domain.RoleUser || u.PasswordHash != "hashed:rahasia123" {
 		t.Errorf("role/hash salah: %+v", u)
 	}
-	if !repo.HasWallet(u.ID) {
-		t.Error("wallet tidak ikut dibuat")
+	if _, err := repo.Ledger().GetByUserID(context.Background(), u.ID); err != nil {
+		t.Errorf("wallet tidak ikut dibuat: %v", err)
 	}
 }
 

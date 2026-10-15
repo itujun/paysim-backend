@@ -10,30 +10,42 @@ import (
 	"github.com/itujun/paysim-backend/internal/domain"
 )
 
+// UserRepository menyimpan users + merchants. Wallet TIDAK disimpan di sini, melainkan di
+// Ledger bersama — wallet hasil register adalah wallet yang sama yang dibaca GetByUserID
+// dan dimutasi WithinTx (setara tabel wallets tunggal di Postgres).
+//
+// Urutan lock: UserRepository.mu → Ledger.mu, tidak pernah sebaliknya (Ledger tidak
+// mengakses users), jadi keduanya tidak bisa deadlock.
 type UserRepository struct {
 	mu        sync.Mutex
 	users     map[uuid.UUID]domain.User
 	merchants map[uuid.UUID]domain.Merchant // key: user_id
-	wallets   map[uuid.UUID]bool            // user_id yang punya wallet
+	ledger    *Ledger
 }
 
 var _ domain.UserRepository = (*UserRepository)(nil)
 
-func NewUserRepository() *UserRepository {
+// NewUserRepository memakai ledger sebagai tempat wallet dibuat (wajib non-nil).
+func NewUserRepository(ledger *Ledger) *UserRepository {
+	if ledger == nil {
+		panic("memory.NewUserRepository: ledger nil")
+	}
 	return &UserRepository{
 		users:     map[uuid.UUID]domain.User{},
 		merchants: map[uuid.UUID]domain.Merchant{},
-		wallets:   map[uuid.UUID]bool{},
+		ledger:    ledger,
 	}
 }
 
+// CreateWithWallet atomik seperti di Postgres: r.mu dipegang sampai wallet ada di Ledger,
+// sehingga tidak ada pengamat yang melihat user tanpa wallet. Email duplikat → tanpa wallet.
 func (r *UserRepository) CreateWithWallet(_ context.Context, u *domain.User) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.insert(u); err != nil {
 		return err
 	}
-	r.wallets[u.ID] = true
+	r.ledger.AddWallet(u.ID, 0)
 	return nil
 }
 
@@ -91,16 +103,13 @@ func (r *UserRepository) Update(u domain.User) {
 	r.users[u.ID] = u
 }
 
+// Ledger mengembalikan store wallet yang dipakai CreateWithWallet.
+func (r *UserRepository) Ledger() *Ledger { return r.ledger }
+
 func (r *UserRepository) Count() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.users)
-}
-
-func (r *UserRepository) HasWallet(userID uuid.UUID) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.wallets[userID]
 }
 
 func (r *UserRepository) MerchantOf(userID uuid.UUID) (domain.Merchant, bool) {

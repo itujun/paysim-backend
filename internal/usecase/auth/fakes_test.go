@@ -75,7 +75,7 @@ type fakeUserRepo struct {
 }
 
 func newFakeUserRepo() *fakeUserRepo {
-	return &fakeUserRepo{UserRepository: memory.NewUserRepository()}
+	return &fakeUserRepo{UserRepository: memory.NewUserRepository(memory.NewLedger())}
 }
 
 func (r *fakeUserRepo) CreateWithWallet(ctx context.Context, u *domain.User) error {

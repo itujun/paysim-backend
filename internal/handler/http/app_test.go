@@ -30,7 +30,7 @@ type testApp struct {
 
 func newTestApp(t *testing.T) *testApp {
 	t.Helper()
-	users := memory.NewUserRepository()
+	users := memory.NewUserRepository(memory.NewLedger())
 	refresh := memory.NewRefreshTokenRepository(users)
 	tokens := accesstoken.NewManager("0123456789abcdef0123456789abcdef", "paysim", 15*time.Minute)
 	// Argon2 asli dengan parameter ringan agar test cepat; format & alurnya identik production.
