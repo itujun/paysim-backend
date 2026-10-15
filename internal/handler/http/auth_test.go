@@ -24,6 +24,9 @@ type fakeAuthService struct {
 	err        error
 	meErr      error
 	gotMeID    uuid.UUID
+	logoutErr  error
+	gotLogout  *string
+	gotAllID   uuid.UUID
 	gotUser    auth.RegisterUserInput
 	gotMer     auth.RegisterMerchantInput
 	gotLogin   auth.LoginInput
@@ -82,6 +85,16 @@ func (f *fakeAuthService) CurrentUser(_ context.Context, id uuid.UUID) (*domain.
 	u := *testUser
 	u.ID = id
 	return &u, nil
+}
+
+func (f *fakeAuthService) Logout(_ context.Context, token string) error {
+	f.gotLogout = &token
+	return f.logoutErr
+}
+
+func (f *fakeAuthService) LogoutAll(_ context.Context, id uuid.UUID) error {
+	f.gotAllID = id
+	return f.logoutErr
 }
 
 // testTokens: manager asli agar alur token di test handler identik dengan production.
@@ -393,5 +406,74 @@ func TestMeHandler_Errors(t *testing.T) {
 				t.Fatalf("got %d %s; want %d %s", w.Code, errorCode(t, w), tc.wantStatus, tc.wantCode)
 			}
 		})
+	}
+}
+
+func isClearedCookie(w *httptest.ResponseRecorder) bool {
+	cs := w.Result().Cookies()
+	return len(cs) == 1 && cs[0].Name == refreshCookieName && cs[0].MaxAge < 0 && cs[0].Value == "" && cs[0].Path == "/api/auth"
+}
+
+func TestLogoutHandler(t *testing.T) {
+	cases := []struct {
+		name, cookie string
+		svcErr       error
+		wantStatus   int
+		wantCleared  bool
+	}{
+		{"dengan cookie", "prt_sesi", nil, 204, true},
+		{"tanpa cookie (idempoten)", "", nil, 204, true},
+		// Gagal di server → sesi belum tercabut → cookie JANGAN dihapus agar klien bisa mengulang.
+		{"db gagal", "prt_sesi", errors.New("db down"), 500, false},
+		{"server sibuk", "prt_sesi", context.DeadlineExceeded, 503, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &fakeAuthService{logoutErr: tc.svcErr}
+			req := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
+			if tc.cookie != "" {
+				req.AddCookie(&http.Cookie{Name: refreshCookieName, Value: tc.cookie})
+			}
+			w := httptest.NewRecorder()
+			newAuthTestRouter(svc).ServeHTTP(w, req)
+
+			if w.Code != tc.wantStatus || isClearedCookie(w) != tc.wantCleared {
+				t.Fatalf("status=%d cleared=%v; want %d %v", w.Code, isClearedCookie(w), tc.wantStatus, tc.wantCleared)
+			}
+			if svc.gotLogout == nil || *svc.gotLogout != tc.cookie {
+				t.Fatalf("token yang diteruskan = %v; want %q", svc.gotLogout, tc.cookie)
+			}
+			if tc.wantStatus == 204 && w.Body.Len() != 0 {
+				t.Fatalf("204 tidak boleh punya body: %s", w.Body)
+			}
+		})
+	}
+}
+
+func TestLogoutAllHandler(t *testing.T) {
+	uid := uuid.Must(uuid.NewV7())
+	tok, _, _ := testTokens.Issue(uid, "user")
+	post := func(svc *fakeAuthService, authz string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/logout-all", nil)
+		if authz != "" {
+			req.Header.Set("Authorization", authz)
+		}
+		w := httptest.NewRecorder()
+		newAuthTestRouter(svc).ServeHTTP(w, req)
+		return w
+	}
+
+	svc := &fakeAuthService{}
+	if w := post(svc, "Bearer "+tok); w.Code != 204 || !isClearedCookie(w) || svc.gotAllID != uid {
+		t.Fatalf("sukses: status=%d cleared=%v id=%v", w.Code, isClearedCookie(w), svc.gotAllID)
+	}
+
+	svc = &fakeAuthService{}
+	if w := post(svc, ""); w.Code != 401 || svc.gotAllID != uuid.Nil {
+		t.Fatalf("tanpa token harus 401 dan usecase tidak dipanggil: status=%d", w.Code)
+	}
+
+	if w := post(&fakeAuthService{logoutErr: errors.New("db down")}, "Bearer "+tok); w.Code != 500 || isClearedCookie(w) {
+		t.Fatalf("gagal: status=%d cleared=%v", w.Code, isClearedCookie(w))
 	}
 }

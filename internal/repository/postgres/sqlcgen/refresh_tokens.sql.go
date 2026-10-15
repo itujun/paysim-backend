@@ -85,6 +85,16 @@ func (q *Queries) GetRefreshTokenWithOwnerForUpdate(ctx context.Context, tokenHa
 	return i, err
 }
 
+const revokeAllUserRefreshTokens = `-- name: RevokeAllUserRefreshTokens :exec
+UPDATE refresh_tokens SET revoked = true WHERE user_id = $1 AND NOT revoked
+`
+
+// Logout dari semua perangkat: cabut setiap sesi milik user.
+func (q *Queries) RevokeAllUserRefreshTokens(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, revokeAllUserRefreshTokens, userID)
+	return err
+}
+
 const revokeRefreshToken = `-- name: RevokeRefreshToken :exec
 UPDATE refresh_tokens SET revoked = true WHERE id = $1
 `
@@ -100,5 +110,18 @@ UPDATE refresh_tokens SET revoked = true WHERE family_id = $1 AND NOT revoked
 
 func (q *Queries) RevokeRefreshTokenFamily(ctx context.Context, familyID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, revokeRefreshTokenFamily, familyID)
+	return err
+}
+
+const revokeRefreshTokenFamilyByHash = `-- name: RevokeRefreshTokenFamilyByHash :exec
+UPDATE refresh_tokens AS rt SET revoked = true
+WHERE rt.family_id = (SELECT src.family_id FROM refresh_tokens AS src WHERE src.token_hash = $1)
+  AND NOT rt.revoked
+`
+
+// Logout satu sesi: cari family dari hash token, cabut seluruh family-nya dalam SATU statement
+// (atomik tanpa transaksi eksplisit). Hash tak dikenal → subquery NULL → 0 baris, bukan error.
+func (q *Queries) RevokeRefreshTokenFamilyByHash(ctx context.Context, tokenHash string) error {
+	_, err := q.db.Exec(ctx, revokeRefreshTokenFamilyByHash, tokenHash)
 	return err
 }

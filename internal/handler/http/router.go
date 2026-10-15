@@ -53,6 +53,7 @@ func NewRouter(d RouterDeps) *gin.Engine {
 		authGroup.POST("/register/merchant", d.Auth.RegisterMerchant)
 		authGroup.POST("/login", d.Auth.Login)
 		authGroup.POST("/refresh", d.Auth.Refresh)
+		authGroup.POST("/logout", d.Auth.Logout)
 	}
 
 	// Semua route di bawah grup ini wajib access token valid. Route per role ditambahkan
@@ -60,6 +61,7 @@ func NewRouter(d RouterDeps) *gin.Engine {
 	authed := api.Group("", middleware.Auth(d.Tokens))
 	{
 		authed.GET("/auth/me", d.Auth.Me)
+		authed.POST("/auth/logout-all", d.Auth.LogoutAll)
 	}
 
 	return r

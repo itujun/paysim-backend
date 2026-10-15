@@ -2,7 +2,7 @@
 
 *Jembatan antar sesi. Baca di awal sesi, perbarui di commit yang sama dengan task yang diselesaikan. Ringkas: posisi, keputusan + alasan, isu terbuka. Detail perubahan ada di `git log --grep "T<id>"`.*
 
-**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — T1.5 selesai → berikutnya T1.6 (logout)
+**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — T1.6 selesai → berikutnya T1.7 (unit test alur auth)
 
 ## Status Task
 
@@ -30,8 +30,8 @@
 | T1.2 | Register user & merchant (Argon2id) — `POST /api/auth/register`, `/register/merchant` | ✅ | `b562294`, `7659829` |
 | T1.3 | Login (access + refresh token) — `POST /api/auth/login` + middleware timeout request | ✅ | `6f48cfd` |
 | T1.4 | Refresh token rotation — `POST /api/auth/refresh` | ✅ | `5d0d21a` |
-| T1.5 | Middleware JWT + RBAC (`middleware.Auth`, `RequireRole`) + `GET /api/auth/me` | ✅ | — |
-| T1.6 | Logout | ⏳ | — |
+| T1.5 | Middleware JWT + RBAC (`middleware.Auth`, `RequireRole`) + `GET /api/auth/me` | ✅ | `f9cc73b` |
+| T1.6 | Logout — `POST /api/auth/logout` (sesi ini) + `POST /api/auth/logout-all` (semua perangkat) | ✅ | — |
 | T1.7 | Unit test alur auth | ⏳ | — |
 
 **Rencana auth yang disepakati:** access token JWT HS256 15 menit (`sub`, `role`, `iss`, `aud`, `jti`); refresh token opaque 32 byte acak, disimpan sebagai SHA-256, TTL 7 hari, rotasi dalam satu tx `FOR UPDATE`, reuse token ter-revoke → revoke seluruh family. Password Argon2id (m=19MiB, t=2, p=1, format PHC); API key merchant SHA-256 (perlu lookup via index UNIQUE). Register user/merchant atomik (users + wallets / users + merchants) di repository. Email duplikat → `409 EMAIL_ALREADY_EXISTS` (409 = konflik state, dibedakan lewat `error.code`). Refresh token dikirim via **cookie httpOnly** (`Secure; SameSite=Strict; Path=/api/auth`), access token di JSON body.
@@ -76,6 +76,10 @@
 | `RequireRole` eksplisit per route — admin TIDAK otomatis boleh semua; tanpa `Auth` di depannya → 500 (fail closed); daftar role kosong → panic saat startup | Hak akses terlihat jelas di router; salah wiring tidak pernah meloloskan request |
 | `Principal` disimpan dengan key tak diekspor, dibaca via `middleware.PrincipalFrom`; `user_id` & `role` ikut dicatat di log request | Type-safe & tidak bisa dipalsukan handler; jejak audit siapa melakukan apa |
 | `GET /api/auth/me` membaca DB → akun yang dinonaktifkan langsung 403 walau access token masih sah; akun terhapus → 401 | Endpoint lain tetap stateless (jendela maks. 15 menit) |
+| `logout` mencabut family sesi ini lewat satu statement SQL (subquery `family_id` dari hash), tanpa access token, idempoten (selalu 204) | Pengguna dengan access token kedaluwarsa tetap bisa keluar; logout tidak boleh gagal/memicu alarm reuse. CSRF ditutup SameSite=Strict |
+| `logout-all` (tambahan di luar dokumen task) wajib access token, mencabut semua sesi milik user | Berdampak ke perangkat lain → butuh bukti identitas yang tidak bisa dipicu lintas situs (header Bearer) |
+| Logout gagal di server (500/503) → cookie TIDAK dihapus | Sesi di server belum tercabut; menghapus cookie membuat klien tak bisa mengulang sementara salinan curian tetap hidup |
+| Access token tetap berlaku ≤ 15 menit setelah logout/logout-all (terverifikasi e2e) | Konsekuensi JWT stateless. Denylist `jti` di Redis bila perlu pencabutan instan — belum dikerjakan |
 | Helper error di `internal/handler/http/response` | Format `{ "error": { code, message } }` dipakai handler & middleware dari satu tempat |
 
 ## Isu Terbuka
@@ -83,6 +87,7 @@
 - [ ] **T2.7** — Proteksi SSRF di level koneksi untuk HTTP client webhook: `net.Dialer.Control` menolak IP loopback/private/link-local/unspecified **setelah** DNS resolve (tahan DNS rebinding), dan `CheckRedirect` mengembalikan `http.ErrUseLastResponse` (redirect tidak diikuti)
 - [ ] **WAJIB sebelum deploy (T4.6):** rate limit `/auth/register` & `/auth/login` (T4.2) — 409 `EMAIL_ALREADY_EXISTS` membuka celah enumerasi email, dan login adalah target brute-force
 - [ ] **Frontend wajib single-flight refresh**: dua `POST /api/auth/refresh` serentak dengan cookie sama → yang kedua dianggap reuse dan sesi dicabut (terverifikasi e2e: 20 serentak → 1 sukses, 19 × 401). Antrekan request lain selama refresh berlangsung
+- [ ] Race logout/logout-all vs `Rotate` (READ COMMITTED): successor token yang di-INSERT konkuren bisa lolos pencabutan family (UPDATE logout menunggu lock baris lama, lalu hanya mengecek ulang baris itu — successor tidak ada di snapshot-nya). Dampak sempit: klien sah tetap menghapus cookie dari respons logout. Uji di T1.18; opsi fix: `FOR UPDATE` baris `users` di kedua jalur (serialisasi per user)
 - [ ] Pembersihan berkala `refresh_tokens` yang expired/revoked (tabel terus bertambah tiap rotasi) — kandidat job di worker Fase 2
 - [ ] Integration test `Rotate` + `FOR UPDATE` di Postgres asli (sekarang terverifikasi e2e manual + fake di unit test) — T1.18 testcontainers
 - [ ] Repo frontend butuh CI (lint → typecheck → build) dan README sendiri

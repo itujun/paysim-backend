@@ -85,6 +85,7 @@ Setiap response membawa header `X-Request-ID` (diteruskan dari client jika valid
 - **Refresh token** opaque, hanya di cookie `paysim_refresh` (`HttpOnly; SameSite=Strict; Path=/api/auth`). Database hanya menyimpan SHA-256-nya.
 - **Rotasi + deteksi reuse:** setiap `POST /api/auth/refresh` mencabut token lama dan menerbitkan token baru dalam satu transaksi (`SELECT ... FOR UPDATE`). Token lama yang dipakai lagi dianggap dicuri → seluruh sesi (family) dicabut.
 - **Umur sesi absolut** 7 hari sejak login; rotasi tidak memperpanjangnya.
+- **Logout** (`POST /api/auth/logout`) mencabut sesi perangkat ini; **logout-all** (`POST /api/auth/logout-all`, wajib access token) mencabut semua sesi. Access token yang sudah terbit tetap berlaku sampai kedaluwarsa (≤ 15 menit). Token yang sudah di-logout lalu dipakai refresh akan dijawab `TOKEN_REUSED` — tidak dibedakan dari pencurian karena server tidak menyimpan alasan pencabutan.
 
 ### Trade-off sadar: tanpa grace window
 

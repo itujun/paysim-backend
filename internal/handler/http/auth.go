@@ -22,6 +22,8 @@ type AuthService interface {
 	Login(ctx context.Context, in auth.LoginInput) (*auth.Session, error)
 	Refresh(ctx context.Context, refreshToken string) (*auth.Session, error)
 	CurrentUser(ctx context.Context, userID uuid.UUID) (*domain.User, error)
+	Logout(ctx context.Context, refreshToken string) error
+	LogoutAll(ctx context.Context, userID uuid.UUID) error
 }
 
 // CookieConfig mengatur atribut cookie refresh token yang bergantung environment.
@@ -192,6 +194,37 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, toUserResponse(u))
+}
+
+// Logout godoc: POST /api/auth/logout — mencabut sesi perangkat ini.
+// Sengaja TIDAK mewajibkan access token: pengguna dengan access token kedaluwarsa tetap
+// harus bisa keluar. CSRF tertutup oleh cookie SameSite=Strict.
+func (h *AuthHandler) Logout(c *gin.Context) {
+	token, _ := c.Cookie(refreshCookieName)
+	if err := h.svc.Logout(c.Request.Context(), token); err != nil {
+		// Cookie dipertahankan: sesi di server belum tercabut, klien harus bisa mengulang.
+		writeAuthError(c, err)
+		return
+	}
+	h.clearRefreshCookie(c)
+	c.Status(http.StatusNoContent)
+}
+
+// LogoutAll godoc: POST /api/auth/logout-all — mencabut semua sesi user di semua perangkat.
+// Wajib access token (di belakang middleware.Auth) karena berdampak ke perangkat lain.
+func (h *AuthHandler) LogoutAll(c *gin.Context) {
+	p, ok := middleware.PrincipalFrom(c)
+	if !ok {
+		_ = c.Error(errors.New("AuthHandler.LogoutAll dipasang tanpa middleware.Auth"))
+		response.InternalError(c)
+		return
+	}
+	if err := h.svc.LogoutAll(c.Request.Context(), p.UserID); err != nil {
+		writeAuthError(c, err)
+		return
+	}
+	h.clearRefreshCookie(c)
+	c.Status(http.StatusNoContent)
 }
 
 func isSessionDead(err error) bool {

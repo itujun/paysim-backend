@@ -97,6 +97,26 @@ func (r *fakeRefreshRepo) RevokeFamily(_ context.Context, familyID uuid.UUID) er
 	return nil
 }
 
+func (r *fakeRefreshRepo) RevokeFamilyByTokenHash(_ context.Context, tokenHash string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if i := slices.IndexFunc(r.tokens, func(t domain.RefreshToken) bool { return t.TokenHash == tokenHash }); i >= 0 {
+		r.revokeFamily(r.tokens[i].FamilyID)
+	}
+	return nil
+}
+
+func (r *fakeRefreshRepo) RevokeAllForUser(_ context.Context, userID uuid.UUID) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.tokens {
+		if r.tokens[i].UserID == userID {
+			r.tokens[i].Revoked = true
+		}
+	}
+	return nil
+}
+
 func (r *fakeRefreshRepo) revokeFamily(familyID uuid.UUID) {
 	for i := range r.tokens {
 		if r.tokens[i].FamilyID == familyID {

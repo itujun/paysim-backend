@@ -85,6 +85,20 @@ func (r *RefreshTokenRepository) RevokeFamily(ctx context.Context, familyID uuid
 	return nil
 }
 
+func (r *RefreshTokenRepository) RevokeFamilyByTokenHash(ctx context.Context, tokenHash string) error {
+	if err := r.q.RevokeRefreshTokenFamilyByHash(ctx, tokenHash); err != nil {
+		return fmt.Errorf("postgres: revoke family by hash: %w", err)
+	}
+	return nil
+}
+
+func (r *RefreshTokenRepository) RevokeAllForUser(ctx context.Context, userID uuid.UUID) error {
+	if err := r.q.RevokeAllUserRefreshTokens(ctx, userID); err != nil {
+		return fmt.Errorf("postgres: revoke all user tokens: %w", err)
+	}
+	return nil
+}
+
 func toCreateParams(t domain.RefreshToken) sqlcgen.CreateRefreshTokenParams {
 	return sqlcgen.CreateRefreshTokenParams{
 		UserID:    t.UserID,
