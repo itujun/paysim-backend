@@ -5,7 +5,7 @@ CREATE TABLE transactions (
     wallet_id          UUID REFERENCES wallets(id),
     merchant_id        UUID REFERENCES merchants(id),
     -- FK ke payment_requests SENGAJA belum dipasang: tabelnya baru dibuat di Fase 2.
-    -- Migrasi pembuat payment_requests wajib menambahkan:
+    -- Migrasi pembuat payment_requests (rencana 000008) wajib menambahkan:
     --   ALTER TABLE transactions ADD CONSTRAINT fk_transactions_payment_request
     --       FOREIGN KEY (payment_request_id) REFERENCES payment_requests(id);
     payment_request_id UUID,
@@ -16,7 +16,7 @@ CREATE TABLE transactions (
     )),
     amount             NUMERIC(19,2) NOT NULL CHECK (amount > 0), -- selalu positif, arah dari type
     balance_after      NUMERIC(19,2) NOT NULL,
-    reference_id       UUID, -- mengaitkan baris-baris satu event (mis. dua sisi transfer)
+    reference_id       UUID, -- mengaitkan baris-baris satu event (mis. dua sisi transfer); top-up → topups.id (000007)
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     -- Exclusive arc: tepat satu pemilik per baris.
     CONSTRAINT chk_exactly_one_owner CHECK (

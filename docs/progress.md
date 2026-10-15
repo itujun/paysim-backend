@@ -36,7 +36,7 @@
 | T1.8 | Domain `Wallet` + `Transaction` (ledger), `TxManager`, migrasi `000006_create_transactions`, sqlc, contract test `repotest` | ✅ | `1ea514e` |
 | T1.9 | Get balance — `GET /api/wallet/balance` (role `user`), `Money.MarshalJSON`, memory `UserRepository` memakai `Ledger` bersama, `make lint` dipin v2.14.0 | ✅ | `740c976`, `d69dc55`, `209b28c` |
 | T1.10 | Transfer P2P — `POST /api/wallet/transfer` (role `user`), by `to_wallet_id`, `Money.UnmarshalJSON`, `Wallet.OwnerActive`, guard urutan lock di memory `Ledger` | ✅ | `b97279f` (refactor `ValidationError`), `e1c2cbe` |
-| T1.11 | Test konkurensi transfer `wallettest.RunTransferConcurrency` (memory sekarang, Postgres di T1.18) | ✅ | — |
+| T1.11 | Test konkurensi transfer `wallettest.RunTransferConcurrency` (memory sekarang, Postgres di T1.18) | ✅ | `b108fef` |
 
 **Rencana auth yang disepakati:** access token JWT HS256 15 menit (`sub`, `role`, `iss`, `aud`, `jti`); refresh token opaque 32 byte acak, disimpan sebagai SHA-256, TTL 7 hari, rotasi dalam satu tx `FOR UPDATE`, reuse token ter-revoke → revoke seluruh family. Password Argon2id (m=19MiB, t=2, p=1, format PHC); API key merchant SHA-256 (perlu lookup via index UNIQUE). Register user/merchant atomik (users + wallets / users + merchants) di repository. Email duplikat → `409 EMAIL_ALREADY_EXISTS` (409 = konflik state, dibedakan lewat `error.code`). Refresh token dikirim via **cookie httpOnly** (`Secure; SameSite=Strict; Path=/api/auth`), access token di JSON body.
 
@@ -90,7 +90,7 @@
 | **Pola transaksi `TxManager.WithinTx(ctx, fn(ctx, Repos))`**, bukan satu method repository per operasi. Usecase menyusun operasi dari primitif (`LockByIDs` → `Debit`/`Credit` → `UpdateBalance` → `Transactions.Insert`). `Rotate` (T1.4) tetap memakai pola lama, tidak dimigrasi | Transfer, top-up, payment, refund memakai primitif yang sama — tanpa ini repo membengkak satu method per kasus dan aturan bisnis bocor ke SQL. `Rotate` sudah teruji (mutation test) dan aturannya sudah di domain |
 | `LockByIDs`, `UpdateBalance`, `Transactions.Insert` hanya ada di `Repos` dari `WithinTx`; di luar tx hanya `domain.WalletReader` (`GetByUserID`). Repo tx tidak diekspor (`walletTxRepo`, `transactionTxRepo`) | Lock di luar tx langsung lepas & entri ledger tanpa perubahan saldo tidak bermakna → salah pakai jadi error kompilasi, bukan bug runtime |
 | Urutan lock kanonik `domain.LockOrder` (dedupe + urut byte) dipakai repo, SQL tetap `ORDER BY id FOR UPDATE` | Aturan anti-deadlock di domain; urutan byte Go identik dengan perbandingan `uuid` Postgres (memcmp), termasuk byte ≥ 0x80 (dikunci test) |
-| `transactions.payment_request_id` nullable **tanpa FK** di `000006`; migrasi pembuat `payment_requests` (Fase 2) wajib `ADD CONSTRAINT ... FOREIGN KEY` (tertulis sebagai komentar SQL + database-design Bagian 7) | `payment_requests` baru ada di Fase 2, sedangkan ledger dibutuhkan sekarang untuk transfer/top-up. Konsekuensi: nomor rencana `payment_requests` jadi `000007` |
+| `transactions.payment_request_id` nullable **tanpa FK** di `000006`; migrasi pembuat `payment_requests` (Fase 2) wajib `ADD CONSTRAINT ... FOREIGN KEY` (tertulis sebagai komentar SQL + database-design Bagian 7) | `payment_requests` baru ada di Fase 2, sedangkan ledger dibutuhkan sekarang untuk transfer/top-up. Konsekuensi: nomor rencana `payment_requests` bergeser (kini `000008`, lihat baris `topups`) |
 | Aturan saldo di entitas: `Wallet.Debit/Credit` (`ErrInvalidAmount`, `ErrInsufficientBalance`, `ErrMoneyOverflow` di atas `MaxMoney` = batas `ParseMoney`); repo menyimpan saldo absolut hasil hitungan Go dari baris terkunci | Satu sumber aturan; `CHECK (balance >= 0)` tetap lapisan kedua. Cek overflow berbentuk `amount > MaxMoney - balance` agar tidak overflow int64 |
 | `Transaction.Validate` mencerminkan CHECK DB + aturan pemilik per tipe (`payment_in`/`refund_out` hanya merchant, sisanya wallet); dipanggil constructor `NewWalletEntry`/`NewMerchantEntry` **dan** repo sebelum INSERT. `BalanceAfter` diambil dari entitas yang sudah di-Debit/Credit | Entri salah pemilik ditolak sebelum menyentuh DB; snapshot saldo tidak bisa diisi manual secara keliru |
 | Konstanta `TransactionType` & `Role` dicocokkan dengan CHECK di file migrasi (`schema_test.go`) | Konstanta salah eja/hilang ketahuan saat test, bukan saat INSERT di produksi |
@@ -114,18 +114,48 @@
 | Mutation test T1.10: lepas/longgarkan `RequireRole`, lock terpisah per wallet, `LockOrder` terbalik, hapus cek saldo, hapus cek penerima/pengirim nonaktif, pesan nonaktif dibedakan, hapus cek self-transfer, reference transfer_in berbeda → **semua tertangkap**. Cek tanda kutip di `Money.UnmarshalJSON` = equivalent mutant (number/`null` tetap gagal lewat `json.Unmarshal` ke string + `ParseMoney("")`), dipertahankan sebagai dokumentasi niat | Bukti test menjaga aturan kunci, bukan sekadar coverage |
 | Suite konkurensi transfer di package `usecase/wallet/wallettest`, menerima `repotest.WalletFixture` yang sama dengan contract test; memakai usecase `Transfer` asli | T1.18 cukup memasang fixture Postgres — skenario identik tanpa ditulis ulang. Yang diuji gabungan aturan usecase (urutan lock, debit dari baris terkunci) + isolasi repository |
 | Skenario T1.11: (1) N goroutine dari satu pengirim — 100/7, 50/9 sisa 5.00, 60/60: jumlah sukses = saldo/nominal, sisanya hanya `ErrInsufficientBalance`, saldo ≥ 0, total uang tetap, `balance_after` ledger membentuk deret `start − k·amt` (bukti serial); (2) A→B ∥ B→A dan cincin A→B→C→A, 40 per arah, nominal beda per arah — semua sukses, saldo akhir tepat; (3) saldo tipis dua arah — total tetap, 2 entri per sukses. Barrier `close(start)` untuk kontensi maksimal; batas 30 dtk → gagal "kemungkinan deadlock" alih-alih menggantung | Memenuhi AC US2.4 + NFR testability. Mutation test: debit dari saldo basi (≈ tanpa `FOR UPDATE`), `WithinTx` tanpa mutex, lock per wallet terpisah → semua tertangkap. Stabil 20× `-race` |
+| Penerima transfer dikenali lewat **wallet ID yang ditampilkan di dashboard penerima** (copy/QR), bukan lookup email | Konsisten dengan anti-enumerasi; analogi nomor rekening. Dipakai di T3.3/T3.5 |
+| **T2.5 (Idempotency-Key) dimajukan**: dikerjakan setelah T1.18, sebelum Fase 3 | Transfer belum aman di-retry; frontend tidak boleh dibangun di atas endpoint yang double-spend |
+| Tabel `topups` = migrasi `000007`; `payment_requests` → `000008`, `refunds` → `000009`, `webhook_logs` → `000010` | Gerbang idempotensi webhook Midtrans. Komentar di `000006` & database-design Bagian 7 ikut diperbarui |
+| T1.16 di balik env `ENABLE_SIMULATED_TOPUP` (default `false` di production) | Endpoint menambah saldo tanpa pembayaran; hanya cadangan demo. Wajib masuk `routePolicy` + rate limit |
 | Helper error di `internal/handler/http/response` | Format `{ "error": { code, message } }` dipakai handler & middleware dari satu tempat |
 
 ## Isu Terbuka
 
 - [ ] **T2.7** — Proteksi SSRF di level koneksi untuk HTTP client webhook: `net.Dialer.Control` menolak IP loopback/private/link-local/unspecified **setelah** DNS resolve (tahan DNS rebinding), dan `CheckRedirect` mengembalikan `http.ErrUseLastResponse` (redirect tidak diikuti)
-- [ ] **T2.5** — `reference_id` transfer diturunkan dari Idempotency-Key (sekarang `uuid.NewV7()` per request di handler, ditandai `TODO(T2.5)`); retry klien saat ini = transfer ganda
+- [ ] **T2.5 dimajukan — dikerjakan setelah T1.18, sebelum Fase 3** (urutan: T1.12–T1.18 → T2.5 → Fase 3). `reference_id` transfer diturunkan dari Idempotency-Key (sekarang `uuid.NewV7()` per request di handler, ditandai `TODO(T2.5)`); retry klien saat ini = transfer ganda
 - [ ] **WAJIB sebelum deploy (T4.6):** rate limit `/auth/register` & `/auth/login` (T4.2) — juga `/wallet/transfer` (PRD NFR); tanpa itu `RECIPIENT_NOT_FOUND` bisa dipakai menebak wallet ID (UUIDv7 sulit ditebak, tapi tetap dibatasi) — 409 `EMAIL_ALREADY_EXISTS` membuka celah enumerasi email, dan login adalah target brute-force
 - [ ] **Frontend wajib single-flight refresh**: dua `POST /api/auth/refresh` serentak dengan cookie sama → yang kedua dianggap reuse dan sesi dicabut (terverifikasi e2e: 20 serentak → 1 sukses, 19 × 401). Antrekan request lain selama refresh berlangsung
 - [ ] Race logout/logout-all vs `Rotate` (READ COMMITTED): successor token yang di-INSERT konkuren bisa lolos pencabutan family (UPDATE logout menunggu lock baris lama, lalu hanya mengecek ulang baris itu — successor tidak ada di snapshot-nya). Dampak sempit: klien sah tetap menghapus cookie dari respons logout. Uji di T1.18; opsi fix: `FOR UPDATE` baris `users` di kedua jalur (serialisasi per user)
 - [ ] Pembersihan berkala `refresh_tokens` yang expired/revoked (tabel terus bertambah tiap rotasi) — kandidat job di worker Fase 2
 - [ ] **Fase 2 (migrasi `payment_requests`)** — wajib `ALTER TABLE transactions ADD CONSTRAINT fk_transactions_payment_request FOREIGN KEY (payment_request_id) REFERENCES payment_requests(id)`
-- [ ] **Sebelum T1.13** — tabel `topups` (`id`, `wallet_id`, `order_id` UNIQUE, `amount`, `status`) sebagai gerbang idempotensi webhook Midtrans (notifikasi duplikat tidak boleh meng-credit dua kali); `transactions.reference_id` entri top-up menunjuk `topups.id`
+- [ ] **Migrasi `000007_create_topups` (sebelum T1.13)** — gerbang idempotensi webhook Midtrans: notifikasi duplikat tidak boleh meng-credit dua kali; `transactions.reference_id` entri `topup` menunjuk `topups.id`. Skema (juga di database-design Bagian 3/4):
+  ```sql
+  CREATE TABLE topups (
+      id UUID PRIMARY KEY DEFAULT uuidv7(),
+      wallet_id UUID NOT NULL REFERENCES wallets(id),
+      order_id TEXT NOT NULL UNIQUE, -- dikirim ke Midtrans Snap; kunci lookup notifikasi webhook
+      amount NUMERIC(19,2) NOT NULL CHECK (amount > 0),
+      status TEXT NOT NULL DEFAULT 'pending'
+          CHECK (status IN ('pending', 'success', 'failed', 'expired')),
+      snap_token TEXT,   -- nullable, diisi setelah Snap API sukses
+      redirect_url TEXT, -- nullable, untuk melanjutkan pembayaran pending
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      settled_at TIMESTAMPTZ -- terisi saat status pending → success (bersamaan dengan credit wallet)
+  );
+  CREATE INDEX idx_topups_wallet_id ON topups(wallet_id, created_at DESC);
+  ```
+  `snap_token`/`redirect_url` diisi setelah Snap API sukses (T1.13); I/O ke Midtrans di luar tx — baris `topups` dibuat dulu (`pending`), lalu di-UPDATE dengan hasil Snap.
+
+  **Aturan webhook Midtrans (T1.14/T1.15):**
+  - **Signature** = `SHA512(order_id + status_code + gross_amount + ServerKey)`, `gross_amount` dipakai sebagai **STRING mentah dari payload** (format `"10000.00"`, jangan lewat `domain.Money`); bandingkan dengan `subtle.ConstantTimeCompare`. Signature salah → tolak sebelum menyentuh DB.
+  - Setelah signature valid, `gross_amount` di-parse lewat `ParseMoney` dan dicocokkan dengan `topups.amount` di DB. **Mismatch → jangan credit, log ERROR.**
+  - `order_id` tidak dikenal → **404**.
+  - Pemetaan `transaction_status`: `settlement`, atau `capture` dengan `fraud_status = "accept"` → credit (`success`); `pending` → tidak mengubah apa pun; `deny`/`cancel`/`failure` → `failed`; `expire` → `expired`.
+  - Credit hanya pada transisi `pending → success` dalam SATU tx: `SELECT ... FOR UPDATE` baris `topups` (by `order_id`) → cek status & `amount` → `LockByIDs` wallet → `Credit` → `UpdateBalance` → insert ledger `topup` (`reference_id = topups.id`) → `UPDATE topups SET status='success', settled_at=now()`.
+  - **Notifikasi duplikat atau status sudah bukan `pending` → no-op, tetap 200** (Midtrans berhenti retry).
+  - `CHECK` status dicocokkan dengan konstanta domain lewat `schema_test.go`.
 - [ ] **T1.18** — jalankan `repotest.RunWalletRepoContract` **dan** `wallettest.RunTransferConcurrency` ke `postgres.TxManager` + `WalletReader` (testcontainers); fixture butuh seed user+wallet, query ledger per wallet, dan `SetOwnerActive` (UPDATE `users.is_active`). Sudah dicoba manual di Postgres lokal T1.10: 50 transfer serentak dari saldo 70.000 @10.000 → 7×201 + 43×422, saldo 0; 100 transfer X↔Y bolak-balik → semua 201, tanpa deadlock
 - [ ] Integration test `Rotate` + `FOR UPDATE` di Postgres asli (sekarang terverifikasi e2e manual + fake di unit test) — T1.18 testcontainers
 - [ ] **Frontend — dua bentuk response dibungkus di SATU tempat** (`lib/api-client.ts`): `apiGet<T>` dkk. selalu unwrap `{ data, meta? }` untuk endpoint resource; `authPost<T>` terpisah tanpa unwrap, hanya dipakai `features/auth/api.ts`. `features/*/api.ts` lain tidak boleh tahu soal envelope. Single-flight refresh + penanganan 401 juga di `request()` yang sama. Uang selalu string desimal → tampilkan via `Intl.NumberFormat`, jangan `parseFloat` untuk aritmetika. **Input** uang juga wajib string (`"amount": "25000.50"`) — number JSON ditolak 400 (`POST /api/wallet/transfer` memakai `apiPost` yang ikut unwrap `{data}`)

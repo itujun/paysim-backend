@@ -46,6 +46,13 @@ erDiagram
         text token_hash UK
         timestamptz expires_at
     }
+    TOPUPS {
+        uuid id PK
+        uuid wallet_id FK
+        text order_id UK
+        numeric amount
+        text status
+    }
     PAYMENT_REQUESTS {
         uuid id PK
         uuid merchant_id FK
@@ -86,6 +93,7 @@ erDiagram
     MERCHANTS ||--o{ PAYMENT_REQUESTS : membuat
     MERCHANTS ||--o{ WEBHOOK_LOGS : menerima
     MERCHANTS ||--o{ REFUNDS : mengajukan
+    WALLETS ||--o{ TOPUPS : "top-up Midtrans"
     WALLETS ||--o{ TRANSACTIONS : "ledger entry"
     MERCHANTS ||--o{ TRANSACTIONS : "ledger entry"
     PAYMENT_REQUESTS ||--o{ TRANSACTIONS : menghasilkan
@@ -126,6 +134,21 @@ erDiagram
 | api_key_hash | TEXT UNIQUE NOT NULL | Hash, bukan plaintext — sama prinsip dengan password |
 | callback_url | TEXT NOT NULL | Default webhook target |
 | balance | NUMERIC(19,2) NOT NULL DEFAULT 0 | CHECK (balance >= 0) |
+
+**`topups`** (top-up via Midtrans — gerbang idempotensi webhook)
+
+| Kolom | Tipe | Keterangan |
+|---|---|---|
+| id | UUID PK | `transactions.reference_id` entri `topup` menunjuk kolom ini |
+| wallet_id | UUID NOT NULL FK → wallets | |
+| order_id | TEXT UNIQUE NOT NULL | `order_id` yang dikirim ke Snap API; notifikasi Midtrans dicocokkan lewat kolom ini |
+| amount | NUMERIC(19,2) NOT NULL | CHECK (amount > 0); nominal notifikasi wajib sama dengan kolom ini |
+| status | TEXT NOT NULL DEFAULT 'pending' | pending / success / failed / expired |
+| snap_token | TEXT | nullable — diisi setelah Snap API sukses |
+| redirect_url | TEXT | nullable — untuk melanjutkan pembayaran yang masih pending |
+| settled_at | TIMESTAMPTZ | terisi saat pending → success |
+
+*Aturan idempotensi:* credit wallet hanya terjadi pada transisi `pending → success`, dalam SATU transaksi dengan `SELECT ... FOR UPDATE` baris `topups` + lock wallet + insert ledger. Notifikasi duplikat menemukan status sudah `success` → no-op (tetap 200 ke Midtrans).
 
 **`payment_requests`**
 
@@ -237,6 +260,21 @@ CREATE TABLE refresh_tokens (
 );
 CREATE INDEX idx_refresh_tokens_user_id ON refresh_tokens(user_id);
 CREATE INDEX idx_refresh_tokens_family_id ON refresh_tokens(family_id);
+
+CREATE TABLE topups (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    wallet_id UUID NOT NULL REFERENCES wallets(id),
+    order_id TEXT NOT NULL UNIQUE, -- dikirim ke Midtrans Snap; kunci lookup notifikasi webhook
+    amount NUMERIC(19,2) NOT NULL CHECK (amount > 0),
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'success', 'failed', 'expired')),
+    snap_token TEXT,   -- nullable, diisi setelah Snap API sukses
+    redirect_url TEXT, -- nullable, untuk melanjutkan pembayaran pending
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    settled_at TIMESTAMPTZ -- terisi saat status pending → success (bersamaan dengan credit wallet)
+);
+CREATE INDEX idx_topups_wallet_id ON topups(wallet_id, created_at DESC);
 
 CREATE TABLE payment_requests (
     id UUID PRIMARY KEY DEFAULT uuidv7(),
@@ -368,9 +406,10 @@ Mengikuti dependency foreign key, sesuai konvensi `golang-migrate`. Migrasi yang
 4. `000004_create_refresh_tokens` ✅
 5. `000005_add_users_email_lower_check` ✅ — sisipan T1.2 (bukan bagian rencana awal)
 6. `000006_create_transactions` ✅ — T1.8, sebelum `payment_requests`: kolom `payment_request_id` sementara tanpa FK
-7. `000007_create_payment_requests` — wajib sekaligus `ALTER TABLE transactions ADD CONSTRAINT fk_transactions_payment_request FOREIGN KEY (payment_request_id) REFERENCES payment_requests(id)`
-8. `000008_create_refunds`
-9. `000009_create_webhook_logs`
+7. `000007_create_topups` — sebelum T1.13; gerbang idempotensi webhook Midtrans (sisipan, bukan bagian rencana awal)
+8. `000008_create_payment_requests` — wajib sekaligus `ALTER TABLE transactions ADD CONSTRAINT fk_transactions_payment_request FOREIGN KEY (payment_request_id) REFERENCES payment_requests(id)`
+9. `000009_create_refunds`
+10. `000010_create_webhook_logs`
 
 ## 8. Langkah Selanjutnya
 
