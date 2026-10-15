@@ -17,10 +17,13 @@ import (
 	"github.com/itujun/paysim-backend/internal/domain"
 	"github.com/itujun/paysim-backend/internal/handler/http/response"
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
+	"github.com/itujun/paysim-backend/pkg/accesstoken"
 )
 
 type fakeAuthService struct {
 	err        error
+	meErr      error
+	gotMeID    uuid.UUID
 	gotUser    auth.RegisterUserInput
 	gotMer     auth.RegisterMerchantInput
 	gotLogin   auth.LoginInput
@@ -71,12 +74,25 @@ func (f *fakeAuthService) Refresh(ctx context.Context, token string) (*auth.Sess
 	return f.Login(ctx, auth.LoginInput{})
 }
 
+func (f *fakeAuthService) CurrentUser(_ context.Context, id uuid.UUID) (*domain.User, error) {
+	f.gotMeID = id
+	if f.meErr != nil {
+		return nil, f.meErr
+	}
+	u := *testUser
+	u.ID = id
+	return &u, nil
+}
+
+// testTokens: manager asli agar alur token di test handler identik dengan production.
+var testTokens = accesstoken.NewManager("0123456789abcdef0123456789abcdef", "paysim", 15*time.Minute)
+
 func newAuthTestRouter(svc AuthService) http.Handler {
 	return newAuthTestRouterWithCookie(svc, CookieConfig{Secure: true})
 }
 
 func newAuthTestRouterWithCookie(svc AuthService, cc CookieConfig) http.Handler {
-	return NewRouter(RouterDeps{Logger: zap.NewNop(), Health: NewHealthHandler(nil), Auth: NewAuthHandler(svc, cc)})
+	return NewRouter(RouterDeps{Logger: zap.NewNop(), Health: NewHealthHandler(nil), Auth: NewAuthHandler(svc, cc), Tokens: testTokens})
 }
 
 func postJSON(t *testing.T, r http.Handler, path, body string) *httptest.ResponseRecorder {
@@ -321,6 +337,60 @@ func TestRefreshHandler_Errors(t *testing.T) {
 			cleared := len(cookies) == 1 && cookies[0].MaxAge < 0 && cookies[0].Value == "" && cookies[0].Path == "/api/auth"
 			if cleared != tc.clearCookie {
 				t.Fatalf("cookie dihapus=%v; want %v (%+v)", cleared, tc.clearCookie, cookies)
+			}
+		})
+	}
+}
+
+func getMe(t *testing.T, r http.Handler, authz string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
+	if authz != "" {
+		req.Header.Set("Authorization", authz)
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
+}
+
+func TestMeHandler_Success(t *testing.T) {
+	svc := &fakeAuthService{}
+	uid := uuid.Must(uuid.NewV7())
+	tok, _, _ := testTokens.Issue(uid, "merchant")
+
+	w := getMe(t, newAuthTestRouter(svc), "Bearer "+tok)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body)
+	}
+	if svc.gotMeID != uid {
+		t.Fatalf("usecase harus dipanggil dengan user ID dari token: %v", svc.gotMeID)
+	}
+	if strings.Contains(w.Body.String(), "RAHASIA") {
+		t.Fatal("password hash bocor")
+	}
+}
+
+func TestMeHandler_Errors(t *testing.T) {
+	tok, _, _ := testTokens.Issue(uuid.Must(uuid.NewV7()), "user")
+	other := accesstoken.NewManager("secret-lain-yang-juga-32-byte-xx", "paysim", time.Minute)
+	forged, _, _ := other.Issue(uuid.Must(uuid.NewV7()), "admin")
+
+	cases := []struct {
+		name, authz string
+		meErr       error
+		wantStatus  int
+		wantCode    string
+	}{
+		{"tanpa token", "", nil, 401, response.CodeUnauthorized},
+		{"token dari secret lain", "Bearer " + forged, nil, 401, response.CodeUnauthorized},
+		{"akun sudah dihapus", "Bearer " + tok, domain.ErrNotFound, 401, response.CodeUnauthorized},
+		{"akun dinonaktifkan setelah login", "Bearer " + tok, domain.ErrAccountInactive, 403, response.CodeAccountInactive},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := getMe(t, newAuthTestRouter(&fakeAuthService{meErr: tc.meErr}), tc.authz)
+			if w.Code != tc.wantStatus || errorCode(t, w) != tc.wantCode {
+				t.Fatalf("got %d %s; want %d %s", w.Code, errorCode(t, w), tc.wantStatus, tc.wantCode)
 			}
 		})
 	}

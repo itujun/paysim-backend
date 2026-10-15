@@ -2,7 +2,7 @@
 
 *Jembatan antar sesi. Baca di awal sesi, perbarui di commit yang sama dengan task yang diselesaikan. Ringkas: posisi, keputusan + alasan, isu terbuka. Detail perubahan ada di `git log --grep "T<id>"`.*
 
-**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — T1.4 selesai → berikutnya T1.5 (middleware JWT + RBAC)
+**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — T1.5 selesai → berikutnya T1.6 (logout)
 
 ## Status Task
 
@@ -29,8 +29,8 @@
 | T1.1 | Domain `User` + `Merchant` (+ `RefreshToken`, `Money`), migrasi `000004`, sqlc | ✅ | `052a5e5` |
 | T1.2 | Register user & merchant (Argon2id) — `POST /api/auth/register`, `/register/merchant` | ✅ | `b562294`, `7659829` |
 | T1.3 | Login (access + refresh token) — `POST /api/auth/login` + middleware timeout request | ✅ | `6f48cfd` |
-| T1.4 | Refresh token rotation — `POST /api/auth/refresh` | ✅ | — |
-| T1.5 | Middleware JWT + RBAC | ⏳ | — |
+| T1.4 | Refresh token rotation — `POST /api/auth/refresh` | ✅ | `5d0d21a` |
+| T1.5 | Middleware JWT + RBAC (`middleware.Auth`, `RequireRole`) + `GET /api/auth/me` | ✅ | — |
 | T1.6 | Logout | ⏳ | — |
 | T1.7 | Unit test alur auth | ⏳ | — |
 
@@ -72,6 +72,10 @@
 | **Invarian rotasi: tidak ada I/O setelah COMMIT.** Pemilik token diambil di query yang sama (`JOIN users ... FOR UPDATE OF rt`); setelah commit hanya sign JWT (CPU) | Jika query terpisah gagal setelah commit, token lama sudah revoked tapi token baru tak sampai ke klien → retry terbaca reuse → sesi sah mati (ditemukan saat review T1.4, ada test regresi + mutation test). Role/status terbaru berlaku paling lambat saat refresh berikutnya (≤ 15 menit) |
 | Tanpa grace window untuk reuse (didokumentasikan di README) | Retry jaringan sah (respons refresh hilang) mematikan sesi; diterima demi deteksi pencurian yang ketat. Dua tab ditutup lewat single-flight frontend |
 | Refresh gagal karena sesi mati (invalid/expired/reused/nonaktif) → cookie dihapus (`Max-Age=0`); gagal sementara (503/500) → cookie dipertahankan | Browser berhenti mengirim token mati, tapi sesi sah tidak hilang hanya karena server sibuk |
+| `middleware.Auth` stateless (verifikasi JWT tanpa DB); 401 membedakan `ACCESS_TOKEN_EXPIRED` (client cukup refresh) vs `UNAUTHORIZED` (login ulang), plus header `WWW-Authenticate` (RFC 6750) | Frontend bisa auto-refresh hanya saat memang expired. Signature diverifikasi sebelum klaim → token palsu yang expired tetap `UNAUTHORIZED` (dikunci test) |
+| `RequireRole` eksplisit per route — admin TIDAK otomatis boleh semua; tanpa `Auth` di depannya → 500 (fail closed); daftar role kosong → panic saat startup | Hak akses terlihat jelas di router; salah wiring tidak pernah meloloskan request |
+| `Principal` disimpan dengan key tak diekspor, dibaca via `middleware.PrincipalFrom`; `user_id` & `role` ikut dicatat di log request | Type-safe & tidak bisa dipalsukan handler; jejak audit siapa melakukan apa |
+| `GET /api/auth/me` membaca DB → akun yang dinonaktifkan langsung 403 walau access token masih sah; akun terhapus → 401 | Endpoint lain tetap stateless (jendela maks. 15 menit) |
 | Helper error di `internal/handler/http/response` | Format `{ "error": { code, message } }` dipakai handler & middleware dari satu tempat |
 
 ## Isu Terbuka

@@ -62,8 +62,8 @@ func TestVerify_Expiry(t *testing.T) {
 		t.Fatalf("dalam leeway harus valid: %v", err)
 	}
 	m.now = func() time.Time { return t0.Add(15*time.Minute + 31*time.Second) }
-	if _, err := m.Verify(tok); !errors.Is(err, ErrInvalidToken) || !errors.Is(err, jwt.ErrTokenExpired) {
-		t.Fatalf("err = %v; want expired", err)
+	if _, err := m.Verify(tok); !errors.Is(err, ErrInvalidToken) || !errors.Is(err, ErrExpired) {
+		t.Fatalf("err = %v; want ErrInvalidToken + ErrExpired", err)
 	}
 }
 
@@ -93,10 +93,14 @@ func TestVerify_Rejects(t *testing.T) {
 	tampered := parts[0] + "." + base64.RawURLEncoding.EncodeToString([]byte(strings.Replace(string(payload), `"role":"user"`, `"role":"admin"`, 1))) + "." + parts[2]
 
 	cases := map[string]string{
-		"string kosong":     "",
-		"bukan JWT":         "abc.def",
-		"payload diubah":    tampered,
-		"secret lain":       sign(jwt.SigningMethodHS256, []byte("secret-lain-yang-juga-32-byte-xx"), base()),
+		"string kosong":  "",
+		"bukan JWT":      "abc.def",
+		"payload diubah": tampered,
+		"secret lain":    sign(jwt.SigningMethodHS256, []byte("secret-lain-yang-juga-32-byte-xx"), base()),
+		// Signature diverifikasi sebelum klaim → token palsu yang expired tetap "invalid", bukan "expired".
+		"secret lain & expired": sign(jwt.SigningMethodHS256, []byte("secret-lain-yang-juga-32-byte-xx"), with(func(c *jwtClaims) {
+			c.IssuedAt, c.ExpiresAt = jwt.NewNumericDate(t0.Add(-2*time.Hour)), jwt.NewNumericDate(t0.Add(-time.Hour))
+		})),
 		"alg none":          sign(jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, base()),
 		"alg HS512":         sign(jwt.SigningMethodHS512, []byte(secret), base()),
 		"issuer lain":       sign(jwt.SigningMethodHS256, []byte(secret), with(func(c *jwtClaims) { c.Issuer = "evil" })),
@@ -109,8 +113,13 @@ func TestVerify_Rejects(t *testing.T) {
 	}
 	for name, tok := range cases {
 		t.Run(name, func(t *testing.T) {
-			if _, err := m.Verify(tok); !errors.Is(err, ErrInvalidToken) {
+			_, err := m.Verify(tok)
+			if !errors.Is(err, ErrInvalidToken) {
 				t.Fatalf("err = %v; want ErrInvalidToken", err)
+			}
+			// Token palsu/rusak tidak boleh terbaca "expired" — client tidak boleh mencoba refresh.
+			if errors.Is(err, ErrExpired) {
+				t.Fatalf("token tidak valid tidak boleh ditandai expired: %v", err)
 			}
 		})
 	}

@@ -25,6 +25,10 @@ func Logger(log *zap.Logger) gin.HandlerFunc {
 			zap.String("client_ip", c.ClientIP()),
 			zap.Int("bytes_out", c.Writer.Size()),
 		}
+		// Principal baru ada setelah c.Next() (Auth berjalan di dalam chain) — untuk jejak audit.
+		if p, ok := PrincipalFrom(c); ok {
+			fields = append(fields, zap.String("user_id", p.UserID.String()), zap.String("role", string(p.Role)))
+		}
 		if len(c.Errors) > 0 {
 			fields = append(fields, zap.String("errors", c.Errors.String()))
 		}

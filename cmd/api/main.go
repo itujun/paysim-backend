@@ -58,11 +58,12 @@ func run() error {
 	defer func() { _ = rdb.Close() }()
 
 	// Wiring dependency: repository → usecase → handler (arah dependency ke dalam).
+	tokens := accesstoken.NewManager(cfg.Auth.JWTSecret, cfg.Auth.JWTIssuer, cfg.Auth.AccessTTL)
 	authSvc, err := auth.NewService(auth.Deps{
 		Users:         postgres.NewUserRepository(pool),
 		RefreshTokens: postgres.NewRefreshTokenRepository(pool),
 		Hasher:        password.NewHasher(password.DefaultParams, 0),
-		Tokens:        accesstoken.NewManager(cfg.Auth.JWTSecret, cfg.Auth.JWTIssuer, cfg.Auth.AccessTTL),
+		Tokens:        tokens,
 	}, auth.Config{
 		RequireHTTPSCallback: cfg.App.IsProduction(),
 		RefreshTTL:           cfg.Auth.RefreshTTL,
@@ -81,7 +82,8 @@ func run() error {
 			"postgres": pool,
 			"redis":    rdb,
 		}),
-		Auth: httphandler.NewAuthHandler(authSvc, httphandler.CookieConfig{Secure: cfg.App.SecureCookies()}),
+		Auth:   httphandler.NewAuthHandler(authSvc, httphandler.CookieConfig{Secure: cfg.App.SecureCookies()}),
+		Tokens: tokens, // instance yang sama dengan penerbit → secret/issuer/TTL pasti konsisten
 	})
 
 	srv := &http.Server{

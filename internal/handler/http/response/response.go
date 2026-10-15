@@ -31,6 +31,7 @@ const (
 	CodeTokenInvalid       = "TOKEN_INVALID"
 	CodeTokenExpired       = "TOKEN_EXPIRED"
 	CodeTokenReused        = "TOKEN_REUSED"
+	CodeAccessTokenExpired = "ACCESS_TOKEN_EXPIRED"
 )
 
 // StatusClientClosedRequest (499, konvensi nginx): client memutus koneksi sebelum

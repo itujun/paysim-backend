@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/itujun/paysim-backend/internal/domain"
 	"github.com/itujun/paysim-backend/pkg/randtoken"
 )
@@ -140,5 +142,25 @@ func TestLogin_ContextCanceled(t *testing.T) {
 		if _, err := e.svc.Login(ctx, LoginInput{Email: email, Password: "rahasia123"}); !errors.Is(err, context.Canceled) {
 			t.Errorf("%s: err = %v; want context.Canceled", email, err)
 		}
+	}
+}
+
+func TestCurrentUser(t *testing.T) {
+	e := newEnv(t, Config{})
+	u := registerTestUser(t, e, "budi@mail.com", "rahasia123")
+
+	got, err := e.svc.CurrentUser(context.Background(), u.ID)
+	if err != nil || got.ID != u.ID {
+		t.Fatalf("got %+v err %v", got, err)
+	}
+
+	if _, err := e.svc.CurrentUser(context.Background(), uuid.Must(uuid.NewV7())); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("user tidak ada: err = %v", err)
+	}
+
+	u.IsActive = false
+	e.users.users[u.Email] = *u
+	if _, err := e.svc.CurrentUser(context.Background(), u.ID); !errors.Is(err, domain.ErrAccountInactive) {
+		t.Fatalf("user nonaktif: err = %v", err)
 	}
 }

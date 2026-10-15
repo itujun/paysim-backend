@@ -20,7 +20,12 @@ const audience = "paysim-api"
 // leeway mentoleransi selisih jam antar mesin saat mengecek exp/iat.
 const leeway = 30 * time.Second
 
-var ErrInvalidToken = errors.New("accesstoken: token tidak valid")
+var (
+	ErrInvalidToken = errors.New("accesstoken: token tidak valid")
+	// ErrExpired selalu dibungkus bersama ErrInvalidToken. Dipisah agar client bisa
+	// membedakan "cukup refresh" (expired) dari "harus login ulang" (invalid).
+	ErrExpired = errors.New("accesstoken: token kedaluwarsa")
+)
 
 // Claims adalah identitas yang dibawa token setelah diverifikasi.
 type Claims struct {
@@ -83,6 +88,9 @@ func (m *Manager) Verify(token string) (Claims, error) {
 		jwt.WithLeeway(leeway),
 		jwt.WithTimeFunc(m.now),
 	)
+	if errors.Is(err, jwt.ErrTokenExpired) {
+		return Claims{}, fmt.Errorf("%w: %w", ErrInvalidToken, ErrExpired)
+	}
 	if err != nil {
 		return Claims{}, fmt.Errorf("%w: %w", ErrInvalidToken, err)
 	}

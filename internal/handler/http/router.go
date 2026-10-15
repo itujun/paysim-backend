@@ -17,6 +17,7 @@ type RouterDeps struct {
 	RequestTimeout time.Duration // 0 = tanpa deadline (dipakai di test)
 	Health         *HealthHandler
 	Auth           *AuthHandler
+	Tokens         middleware.TokenVerifier
 }
 
 // NewRouter merakit middleware global dan seluruh route API.
@@ -52,6 +53,13 @@ func NewRouter(d RouterDeps) *gin.Engine {
 		authGroup.POST("/register/merchant", d.Auth.RegisterMerchant)
 		authGroup.POST("/login", d.Auth.Login)
 		authGroup.POST("/refresh", d.Auth.Refresh)
+	}
+
+	// Semua route di bawah grup ini wajib access token valid. Route per role ditambahkan
+	// dengan RequireRole, mis. authed.Group("/wallet", middleware.RequireRole(domain.RoleUser)).
+	authed := api.Group("", middleware.Auth(d.Tokens))
+	{
+		authed.GET("/auth/me", d.Auth.Me)
 	}
 
 	return r

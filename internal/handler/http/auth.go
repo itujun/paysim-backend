@@ -11,6 +11,7 @@ import (
 
 	"github.com/itujun/paysim-backend/internal/domain"
 	"github.com/itujun/paysim-backend/internal/handler/http/response"
+	"github.com/itujun/paysim-backend/internal/middleware"
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
 )
 
@@ -20,6 +21,7 @@ type AuthService interface {
 	RegisterMerchant(ctx context.Context, in auth.RegisterMerchantInput) (*auth.RegisterMerchantResult, error)
 	Login(ctx context.Context, in auth.LoginInput) (*auth.Session, error)
 	Refresh(ctx context.Context, refreshToken string) (*auth.Session, error)
+	CurrentUser(ctx context.Context, userID uuid.UUID) (*domain.User, error)
 }
 
 // CookieConfig mengatur atribut cookie refresh token yang bergantung environment.
@@ -176,6 +178,22 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 	h.writeSession(c, s)
 }
 
+// Me godoc: GET /api/auth/me — wajib di belakang middleware.Auth.
+func (h *AuthHandler) Me(c *gin.Context) {
+	p, ok := middleware.PrincipalFrom(c)
+	if !ok {
+		_ = c.Error(errors.New("AuthHandler.Me dipasang tanpa middleware.Auth"))
+		response.InternalError(c)
+		return
+	}
+	u, err := h.svc.CurrentUser(c.Request.Context(), p.UserID)
+	if err != nil {
+		writeAuthError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toUserResponse(u))
+}
+
 func isSessionDead(err error) bool {
 	return errors.Is(err, auth.ErrRefreshTokenInvalid) ||
 		errors.Is(err, domain.ErrRefreshTokenReused) ||
@@ -238,6 +256,9 @@ func writeAuthError(c *gin.Context, err error) {
 		response.Error(c, http.StatusUnauthorized, response.CodeTokenInvalid, "Sesi tidak valid, silakan login")
 	case errors.Is(err, domain.ErrRefreshTokenExpired):
 		response.Error(c, http.StatusUnauthorized, response.CodeTokenExpired, "Sesi kedaluwarsa, silakan login ulang")
+	case errors.Is(err, domain.ErrNotFound):
+		// Token sah tapi akunnya sudah tidak ada — identitas di token tidak bisa dipakai lagi.
+		response.Error(c, http.StatusUnauthorized, response.CodeUnauthorized, "Akun tidak ditemukan, silakan login ulang")
 	case errors.Is(err, domain.ErrRefreshTokenReused):
 		response.Error(c, http.StatusUnauthorized, response.CodeTokenReused, "Sesi dicabut karena token dipakai ulang, silakan login ulang")
 	case response.ContextError(c, err):
