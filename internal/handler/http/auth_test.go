@@ -165,8 +165,11 @@ func TestRegisterMerchantHandler_Created(t *testing.T) {
 	}
 	var got registerMerchantResponse
 	_ = json.Unmarshal(w.Body.Bytes(), &got)
-	if got.APIKey != "psk_sb_plaintext" || got.Merchant.Balance != "0.00" || got.User.Role != domain.RoleMerchant {
+	if got.APIKey != "psk_sb_plaintext" || got.User.Role != domain.RoleMerchant {
 		t.Errorf("body = %+v", got)
+	}
+	if !strings.Contains(w.Body.String(), `"balance":"0.00"`) { // string desimal, bukan number
+		t.Errorf("balance merchant bukan string desimal: %s", w.Body)
 	}
 	if strings.Contains(w.Body.String(), "HASH_RAHASIA") {
 		t.Fatal("api_key_hash bocor ke response")

@@ -53,6 +53,14 @@ func (m Money) String() string {
 	return fmt.Sprintf("%s%d.%02d", sign, v/100, v%100)
 }
 
+// MarshalJSON menulis Money sebagai STRING desimal ("150000.00"), bukan number JSON:
+// number dibaca client JavaScript sebagai float64 yang tidak eksak untuk nilai besar/sen.
+// Ini satu-satunya tempat format uang di response API — handler cukup memakai tipe Money
+// di DTO, tanpa memformat sendiri.
+func (m Money) MarshalJSON() ([]byte, error) {
+	return strconv.AppendQuote(nil, m.String()), nil
+}
+
 func isDigits(s string) bool {
 	for _, r := range s {
 		if r < '0' || r > '9' {

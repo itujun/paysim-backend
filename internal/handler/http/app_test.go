@@ -15,6 +15,7 @@ import (
 
 	"github.com/itujun/paysim-backend/internal/repository/memory"
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
+	"github.com/itujun/paysim-backend/internal/usecase/wallet"
 	"github.com/itujun/paysim-backend/pkg/accesstoken"
 	"github.com/itujun/paysim-backend/pkg/password"
 )
@@ -24,13 +25,15 @@ import (
 type testApp struct {
 	router  http.Handler
 	users   *memory.UserRepository
+	ledger  *memory.Ledger // store wallet bersama: wallet hasil register ada di sini
 	refresh *memory.RefreshTokenRepository
 	tokens  *accesstoken.Manager
 }
 
 func newTestApp(t *testing.T) *testApp {
 	t.Helper()
-	users := memory.NewUserRepository(memory.NewLedger())
+	ledger := memory.NewLedger()
+	users := memory.NewUserRepository(ledger)
 	refresh := memory.NewRefreshTokenRepository(users)
 	tokens := accesstoken.NewManager("0123456789abcdef0123456789abcdef", "paysim", 15*time.Minute)
 	// Argon2 asli dengan parameter ringan agar test cepat; format & alurnya identik production.
@@ -46,9 +49,10 @@ func newTestApp(t *testing.T) *testApp {
 			Logger: zap.NewNop(),
 			Health: NewHealthHandler(nil),
 			Auth:   NewAuthHandler(svc, CookieConfig{Secure: true}),
+			Wallet: NewWalletHandler(wallet.NewService(wallet.Deps{Wallets: ledger})),
 			Tokens: tokens,
 		}),
-		users: users, refresh: refresh, tokens: tokens,
+		users: users, ledger: ledger, refresh: refresh, tokens: tokens,
 	}
 }
 

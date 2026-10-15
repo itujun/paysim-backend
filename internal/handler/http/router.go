@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/itujun/paysim-backend/internal/domain"
 	"github.com/itujun/paysim-backend/internal/handler/http/response"
 	"github.com/itujun/paysim-backend/internal/middleware"
 )
@@ -17,6 +18,7 @@ type RouterDeps struct {
 	RequestTimeout time.Duration // 0 = tanpa deadline (dipakai di test)
 	Health         *HealthHandler
 	Auth           *AuthHandler
+	Wallet         *WalletHandler
 	Tokens         middleware.TokenVerifier
 }
 
@@ -57,11 +59,17 @@ func NewRouter(d RouterDeps) *gin.Engine {
 	}
 
 	// Semua route di bawah grup ini wajib access token valid. Route per role ditambahkan
-	// dengan RequireRole, mis. authed.Group("/wallet", middleware.RequireRole(domain.RoleUser)).
+	// dengan RequireRole pada sub-grupnya.
 	authed := api.Group("", middleware.Auth(d.Tokens))
 	{
 		authed.GET("/auth/me", d.Auth.Me)
 		authed.POST("/auth/logout-all", d.Auth.LogoutAll)
+	}
+
+	// Wallet hanya milik role user; saldo merchant punya endpoint sendiri (US5.4).
+	walletGroup := authed.Group("/wallet", middleware.RequireRole(domain.RoleUser))
+	{
+		walletGroup.GET("/balance", d.Wallet.Balance)
 	}
 
 	return r

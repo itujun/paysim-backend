@@ -38,8 +38,7 @@ var routePolicy = map[string]access{
 	"POST /api/auth/logout":            public, // idem; harus bisa walau access token kedaluwarsa
 	"GET /api/auth/me":                 authenticated,
 	"POST /api/auth/logout-all":        authenticated,
-	// Contoh route per role (mulai T1.9):
-	// "GET /api/wallet/balance": {roles: []domain.Role{domain.RoleUser}},
+	"GET /api/wallet/balance":          {roles: []domain.Role{domain.RoleUser}},
 }
 
 func registeredRoutes(t *testing.T, h http.Handler) []string {

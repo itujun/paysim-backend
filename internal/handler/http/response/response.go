@@ -69,6 +69,17 @@ func ContextError(c *gin.Context, err error) bool {
 	return true
 }
 
+// DataEnvelope membungkus response sukses resource: { "data": ... }. Ruang untuk "meta"
+// (pagination) di endpoint list tanpa mengubah bentuk yang sudah dipakai client.
+type DataEnvelope struct {
+	Data any `json:"data"`
+}
+
+// Data menulis response sukses dalam envelope { "data": v }.
+func Data(c *gin.Context, status int, v any) {
+	c.JSON(status, DataEnvelope{Data: v})
+}
+
 func InternalError(c *gin.Context) {
 	Error(c, http.StatusInternalServerError, CodeInternal, "Terjadi kesalahan internal")
 }

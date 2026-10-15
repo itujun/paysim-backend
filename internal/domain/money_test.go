@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 )
@@ -40,6 +41,46 @@ func TestMoneyStringRoundTrip(t *testing.T) {
 		}
 		if got := m.String(); got != s {
 			t.Errorf("roundtrip %q → %q", s, got)
+		}
+	}
+}
+
+func TestMoneyMarshalJSON(t *testing.T) {
+	cases := []struct {
+		in   Money
+		want string
+	}{
+		{0, `"0.00"`},
+		{5, `"0.05"`}, // sen tunggal tidak boleh jadi "0.5"
+		{15000000, `"150000.00"`},
+		{MaxMoney, `"9999999999999999.99"`}, // float64 hanya eksak ~15-16 digit → wajib string
+		{-25, `"-0.25"`},
+	}
+	for _, c := range cases {
+		// Dibungkus struct (bentuk DTO sebenarnya) & pointer, agar method set value receiver terbukti.
+		b, err := json.Marshal(struct {
+			V Money  `json:"v"`
+			P *Money `json:"p"`
+		}{c.in, &c.in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := `{"v":` + c.want + `,"p":` + c.want + `}`
+		if string(b) != want {
+			t.Errorf("Marshal(%d) = %s, want %s", int64(c.in), b, want)
+		}
+
+		// Client membaca string, bukan number — dan string itu kembali ke nilai yang sama.
+		var back struct{ V any }
+		if err := json.Unmarshal(b, &back); err != nil {
+			t.Fatal(err)
+		}
+		s, ok := back.V.(string)
+		if !ok {
+			t.Fatalf("Marshal(%d) menghasilkan %T, want string", int64(c.in), back.V)
+		}
+		if got, err := ParseMoney(s); err != nil || got != c.in {
+			t.Errorf("ParseMoney(%q) = %d, %v; want %d", s, got, err, int64(c.in))
 		}
 	}
 }

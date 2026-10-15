@@ -41,6 +41,12 @@ func TestAuthFlow_EndToEnd(t *testing.T) {
 		t.Fatalf("me body = %v", me.body)
 	}
 
+	// Wallet yang dibuat register adalah wallet yang dibaca endpoint saldo (store bersama).
+	bal := step("balance", c.do(http.MethodGet, "/api/wallet/balance", nil, true), http.StatusOK)
+	if d, _ := bal.body["data"].(map[string]any); d["balance"] != "0.00" {
+		t.Fatalf("balance body = %v; want saldo awal \"0.00\"", bal.body)
+	}
+
 	step("refresh", c.do(http.MethodPost, "/api/auth/refresh", nil, false), http.StatusOK)
 	if c.access == firstAccess || c.refreshCookie("/api/auth/refresh") == firstRefresh {
 		t.Fatal("refresh harus mengganti access token dan cookie refresh")

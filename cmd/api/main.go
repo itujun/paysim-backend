@@ -17,6 +17,7 @@ import (
 	"github.com/itujun/paysim-backend/internal/repository/postgres"
 	"github.com/itujun/paysim-backend/internal/repository/redis"
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
+	"github.com/itujun/paysim-backend/internal/usecase/wallet"
 	"github.com/itujun/paysim-backend/pkg/accesstoken"
 	"github.com/itujun/paysim-backend/pkg/logger"
 	"github.com/itujun/paysim-backend/pkg/password"
@@ -72,6 +73,8 @@ func run() error {
 		return err
 	}
 
+	walletSvc := wallet.NewService(wallet.Deps{Wallets: postgres.NewWalletReader(pool)})
+
 	if cfg.App.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -83,6 +86,7 @@ func run() error {
 			"redis":    rdb,
 		}),
 		Auth:   httphandler.NewAuthHandler(authSvc, httphandler.CookieConfig{Secure: cfg.App.SecureCookies()}),
+		Wallet: httphandler.NewWalletHandler(walletSvc),
 		Tokens: tokens, // instance yang sama dengan penerbit → secret/issuer/TTL pasti konsisten
 	})
 

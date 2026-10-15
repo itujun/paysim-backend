@@ -2,7 +2,7 @@
 
 *Jembatan antar sesi. Baca di awal sesi, perbarui di commit yang sama dengan task yang diselesaikan. Ringkas: posisi, keputusan + alasan, isu terbuka. Detail perubahan ada di `git log --grep "T<id>"`.*
 
-**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — Auth & RBAC (T1.1–T1.7) + fondasi wallet/ledger (T1.8) selesai → berikutnya T1.9 (get balance)
+**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — Auth & RBAC (T1.1–T1.7), fondasi wallet/ledger (T1.8), get balance (T1.9) selesai → berikutnya T1.10 (transfer P2P)
 
 ## Status Task
 
@@ -33,7 +33,8 @@
 | T1.5 | Middleware JWT + RBAC (`middleware.Auth`, `RequireRole`) + `GET /api/auth/me` | ✅ | `f9cc73b` |
 | T1.6 | Logout — `POST /api/auth/logout` (sesi ini) + `POST /api/auth/logout-all` (semua perangkat) | ✅ | `8deb75b` |
 | T1.7 | Test alur auth: alur lengkap via HTTPS + cookie jar, matriks RBAC, matriks cookie; coverage `usecase/auth` 100% | ✅ | `215b8bf` |
-| T1.8 | Domain `Wallet` + `Transaction` (ledger), `TxManager`, migrasi `000006_create_transactions`, sqlc, contract test `repotest` | ✅ | — |
+| T1.8 | Domain `Wallet` + `Transaction` (ledger), `TxManager`, migrasi `000006_create_transactions`, sqlc, contract test `repotest` | ✅ | `1ea514e` |
+| T1.9 | Get balance — `GET /api/wallet/balance` (role `user`), `Money.MarshalJSON`, memory `UserRepository` memakai `Ledger` bersama, `make lint` dipin v2.14.0 | ✅ | — |
 
 **Rencana auth yang disepakati:** access token JWT HS256 15 menit (`sub`, `role`, `iss`, `aud`, `jti`); refresh token opaque 32 byte acak, disimpan sebagai SHA-256, TTL 7 hari, rotasi dalam satu tx `FOR UPDATE`, reuse token ter-revoke → revoke seluruh family. Password Argon2id (m=19MiB, t=2, p=1, format PHC); API key merchant SHA-256 (perlu lookup via index UNIQUE). Register user/merchant atomik (users + wallets / users + merchants) di repository. Email duplikat → `409 EMAIL_ALREADY_EXISTS` (409 = konflik state, dibedakan lewat `error.code`). Refresh token dikirim via **cookie httpOnly** (`Secure; SameSite=Strict; Path=/api/auth`), access token di JSON body.
 
@@ -92,7 +93,22 @@
 | `Transaction.Validate` mencerminkan CHECK DB + aturan pemilik per tipe (`payment_in`/`refund_out` hanya merchant, sisanya wallet); dipanggil constructor `NewWalletEntry`/`NewMerchantEntry` **dan** repo sebelum INSERT. `BalanceAfter` diambil dari entitas yang sudah di-Debit/Credit | Entri salah pemilik ditolak sebelum menyentuh DB; snapshot saldo tidak bisa diisi manual secara keliru |
 | Konstanta `TransactionType` & `Role` dicocokkan dengan CHECK di file migrasi (`schema_test.go`) | Konstanta salah eja/hilang ketahuan saat test, bukan saat INSERT di produksi |
 | Contract test `repotest.RunWalletRepoContract` (13 kasus: lock urut, dedupe, ID hilang, rollback error/panic, insert gagal di tengah, FK, ctx batal, Repos bocor, 20 debit serentak) dijalankan ke `memory.Ledger` | Memory & Postgres terbukti setara. Sudah dicoba manual ke Postgres lokal: 13/13 hijau; mutation test — tanpa `FOR UPDATE` 20/20 debit lolos (overdraft), tanpa rollback memory 3 kasus gagal |
+| **Uang di JSON = string desimal 2 digit (`"150000.05"`) lewat `domain.Money.MarshalJSON`** — berlaku untuk semua endpoint (transfer, riwayat, top-up, merchant). DTO cukup memakai tipe `domain.Money`, handler tidak boleh memformat sendiri. Unmarshal (input nominal) diputuskan di T1.10 | Number JSON dibaca JS sebagai float64 — tidak eksak untuk sen & nilai > 2^53 (`MaxMoney` 18 digit). Satu titik format = tidak ada endpoint yang beda format |
+| Response sukses endpoint resource memakai envelope `{ "data": ... }` (`response.Data`), mulai T1.9. Endpoint auth (T1.2–T1.6) tetap bentuk lama (OAuth2-like / objek user langsung), tidak diubah | Ruang untuk `meta` pagination (riwayat T1.x) tanpa mengubah bentuk. Auth tidak dimigrasi agar kontrak yang sudah teruji e2e tidak berubah — **frontend perlu tahu dua bentuk ini** |
+| `GET /api/wallet/balance`: baca DB langsung (tanpa cache Redis), identitas hanya dari `Principal` (tanpa ID di path/query), `Cache-Control: no-store`, `currency: "IDR"` konstan, `updated_at` UTC | US2.3 real-time (cache bisa basi setelah transfer); anti-IDOR; data finansial tidak boleh di-cache browser/proxy; currency eksplisit agar client tidak hardcode |
+| User ber-role `user` tanpa wallet → `wallet.ErrWalletMissing` → **500 + log ERROR**, bukan 404; error ini sengaja tidak membungkus `domain.ErrNotFound` | Register atomik, jadi kondisi ini = inkonsistensi data/bug — harus berbunyi di log, bukan disamarkan sebagai "tidak ditemukan" |
+| DB mati saat baca saldo → 500 (bukan 503), sama dengan endpoint auth | Konsisten dengan pemetaan error yang ada; 503 hanya untuk deadline context |
+| `memory.NewUserRepository(ledger)`: wallet hasil `CreateWithWallet` dibuat nyata di `memory.Ledger`; urutan lock `UserRepository.mu → Ledger.mu` (bukan satu mutex bersama) | Setara satu tabel `wallets` di Postgres; atomik karena `UserRepository.mu` dipegang sampai wallet ada. Dua mutex dengan urutan tetap lebih sederhana dari berbagi mutex dan tidak bisa deadlock (Ledger tak pernah menyentuh users) |
+| `make lint` memasang golangci-lint **v2.14.0** ke `bin/golangci-lint-v2.14.0` (via `go install`, sekali), CI dipin ke versi yang sama (sebelumnya `latest`) | Reproducible lokal = CI tanpa binary global/cache `go run`. Ganti versi cukup di Makefile + ci.yml. Bukan `go tool` karena menambah ratusan dep indirect ke `go.mod` aplikasi |
 | Helper error di `internal/handler/http/response` | Format `{ "error": { code, message } }` dipakai handler & middleware dari satu tempat |
+
+## Rencana T1.10 — Transfer P2P (keputusan sudah dikonfirmasi)
+
+- **Tujuan by `wallet_id` (UUID)**, bukan email — anti-enumerasi email. "Wallet tujuan tidak ada" dan "wallet tujuan nonaktif" wajib menghasilkan error IDENTIK (status, kode, pesan).
+- **`Money.UnmarshalJSON` hanya menerima string desimal**, number JSON ditolak (float64 sudah merusak presisi sebelum sampai parser); memakai `ParseMoney` agar `MaxMoney` tetap satu sumber aturan. Test wajib: number `150000.05`, `null`, `"1e3"`, `"-5"`, `"0.001"`, `"0"`, string > `MaxMoney`.
+- **`reference_id` jadi parameter usecase `Transfer`** (bukan di-generate di dalam) agar Idempotency-Key T2.5 tinggal disuntikkan. Sementara handler men-generate UUID.
+- Alur: tolak transfer ke wallet sendiri (usecase, sebelum lock) → `WithinTx` → `LockByIDs` (`LockOrder`) → `Debit`/`Credit` → `UpdateBalance` ×2 → `Transactions.Insert` `transfer_out` + `transfer_in` dengan `reference_id` sama.
+- Route baru masuk `routePolicy` (role `user`). Kolom commit T1.9 diisi di commit T1.10.
 
 ## Isu Terbuka
 
@@ -104,8 +120,8 @@
 - [ ] **Fase 2 (migrasi `payment_requests`)** — wajib `ALTER TABLE transactions ADD CONSTRAINT fk_transactions_payment_request FOREIGN KEY (payment_request_id) REFERENCES payment_requests(id)`
 - [ ] **Sebelum T1.13** — tabel `topups` (`id`, `wallet_id`, `order_id` UNIQUE, `amount`, `status`) sebagai gerbang idempotensi webhook Midtrans (notifikasi duplikat tidak boleh meng-credit dua kali); `transactions.reference_id` entri top-up menunjuk `topups.id`
 - [ ] **T1.18** — jalankan `repotest.RunWalletRepoContract` ke `postgres.TxManager` + `WalletReader` (testcontainers); fixture butuh seed user+wallet dan query ledger per wallet
-- [ ] **T1.9** — `memory.UserRepository.CreateWithWallet` belum membuat wallet di `memory.Ledger` (masih flag `wallets[user_id]`); hubungkan saat test handler balance butuh user hasil register
 - [ ] Integration test `Rotate` + `FOR UPDATE` di Postgres asli (sekarang terverifikasi e2e manual + fake di unit test) — T1.18 testcontainers
+- [ ] **Frontend — dua bentuk response dibungkus di SATU tempat** (`lib/api-client.ts`): `apiGet<T>` dkk. selalu unwrap `{ data, meta? }` untuk endpoint resource; `authPost<T>` terpisah tanpa unwrap, hanya dipakai `features/auth/api.ts`. `features/*/api.ts` lain tidak boleh tahu soal envelope. Single-flight refresh + penanganan 401 juga di `request()` yang sama. Uang selalu string desimal → tampilkan via `Intl.NumberFormat`, jangan `parseFloat` untuk aritmetika
 - [ ] Repo frontend butuh CI (lint → typecheck → build) dan README sendiri
 - [ ] Log internal go-redis masih lewat `log` bawaan Go, belum zap (Fase 4 / T4.4)
 - [ ] Samakan versi Go antara `CLAUDE.md` (1.27.x) dan proyek (1.26.5)

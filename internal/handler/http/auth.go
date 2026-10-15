@@ -88,10 +88,10 @@ type userResponse struct {
 }
 
 type merchantResponse struct {
-	ID           uuid.UUID `json:"id"`
-	BusinessName string    `json:"business_name"`
-	CallbackURL  string    `json:"callback_url"`
-	Balance      string    `json:"balance"` // string desimal ("0.00"), bukan number JSON — hindari float di client
+	ID           uuid.UUID    `json:"id"`
+	BusinessName string       `json:"business_name"`
+	CallbackURL  string       `json:"callback_url"`
+	Balance      domain.Money `json:"balance"` // ter-serialize sebagai string desimal ("0.00")
 }
 
 type registerMerchantResponse struct {
@@ -145,7 +145,7 @@ func (h *AuthHandler) RegisterMerchant(c *gin.Context) {
 			ID:           res.Merchant.ID,
 			BusinessName: res.Merchant.BusinessName,
 			CallbackURL:  res.Merchant.CallbackURL,
-			Balance:      res.Merchant.Balance.String(),
+			Balance:      res.Merchant.Balance,
 		},
 		APIKey: res.APIKey,
 	})
