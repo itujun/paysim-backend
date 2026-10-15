@@ -2,7 +2,10 @@
 export
 
 MIGRATIONS := db/migrations
-GOLANGCI_LINT ?= golangci-lint
+# golangci-lint dipin (sama dengan CI) dan dipasang ke bin/ per versi: ganti versi → otomatis
+# install ulang. Tidak bergantung binary global di PATH atau cache `go run`.
+GOLANGCI_LINT_VERSION := v2.14.0
+GOLANGCI_LINT := $(CURDIR)/bin/golangci-lint-$(GOLANGCI_LINT_VERSION)
 SQLC ?= go tool sqlc
 
 .PHONY: help infra-up infra-down run test lint build docker-build migrate-up migrate-down migrate-new sqlc
@@ -22,8 +25,12 @@ run: ## Jalankan API di host
 test: ## Unit test + race detector
 	go test -race -count=1 ./...
 
-lint: ## golangci-lint
+lint: $(GOLANGCI_LINT) ## golangci-lint (versi dipin)
 	$(GOLANGCI_LINT) run ./...
+
+$(GOLANGCI_LINT):
+	GOBIN=$(CURDIR)/bin/.golangci go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+	mv $(CURDIR)/bin/.golangci/golangci-lint $@ && rmdir $(CURDIR)/bin/.golangci
 
 build: ## Build binary ke bin/
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/paysim-api ./cmd/api

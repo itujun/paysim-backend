@@ -26,7 +26,7 @@ jobs:
         run: go tool sqlc diff
       - uses: golangci/golangci-lint-action@v8
         with:
-          version: latest
+          version: v2.14.0 # samakan dengan GOLANGCI_LINT_VERSION di Makefile
 
   test:
     needs: lint
