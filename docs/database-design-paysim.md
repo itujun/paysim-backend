@@ -1,0 +1,372 @@
+# Database Design: PaySim
+
+*Turunan dari entitas di [PRD](https://claude.ai/artifact/7GiKc85zbaHJ93t2CSok6c) & [Tasks](https://claude.ai/artifact/HhDpxGWL4BCRttPMjGQ2LM) — PostgreSQL 18.x + Redis. Fokus pada skema data; keputusan struktur folder/layer aplikasi menyusul di tahap Arsitektur.*
+
+---
+
+## 1. Keputusan Desain
+
+| Keputusan | Pilihan | Alasan |
+|---|---|---|
+| Primary key | `uuidv7()` (fungsi native PostgreSQL 18) | Time-ordered → locality index lebih baik dari UUIDv4 acak, tanpa bocorkan jumlah row seperti auto-increment. Tidak butuh extension tambahan, sudah built-in di PG18. |
+| Tipe data uang | `NUMERIC(19,2)`, **bukan** `FLOAT`/`DOUBLE` | Floating point punya rounding error yang tidak bisa ditoleransi untuk data finansial — ini poin yang biasanya langsung dicek reviewer teknis. |
+| Status/role/type | `TEXT` + `CHECK` constraint, bukan native Postgres `ENUM` | Lebih gampang di-evolve (tambah value baru = migration biasa) dibanding `ENUM` yang punya beberapa gotcha di `ALTER TYPE` dalam transaction. |
+| Timestamp | Selalu `TIMESTAMPTZ` | Jangan pernah pakai `TIMESTAMP` naive untuk data aplikasi — `TIMESTAMPTZ` menghindari bug seputar timezone server vs klien. |
+| Audit trail | Setiap perubahan saldo = baris baru di `transactions` (immutable ledger), bukan sekadar update angka | Saldo saat ini = hasil agregasi/snapshot, tapi histori lengkap selalu bisa direkonstruksi ulang. |
+| Locking | Pessimistic (`SELECT ... FOR UPDATE`) | Lebih sederhana untuk dibuktikan benar dibanding optimistic locking, dan kontensi pada wallet yang sama biasanya tidak setinggi itu. Detail di Bagian 5. |
+
+## 2. Entity-Relationship Diagram
+
+```mermaid
+erDiagram
+    USERS {
+        uuid id PK
+        text email UK
+        text password_hash
+        text role
+        boolean is_active
+    }
+    WALLETS {
+        uuid id PK
+        uuid user_id FK
+        numeric balance
+    }
+    MERCHANTS {
+        uuid id PK
+        uuid user_id FK
+        text business_name
+        text api_key_hash UK
+        text callback_url
+        numeric balance
+    }
+    REFRESH_TOKENS {
+        uuid id PK
+        uuid user_id FK
+        text token_hash UK
+        timestamptz expires_at
+    }
+    PAYMENT_REQUESTS {
+        uuid id PK
+        uuid merchant_id FK
+        uuid paid_by_user_id FK
+        numeric amount
+        text status
+        timestamptz expires_at
+    }
+    TRANSACTIONS {
+        uuid id PK
+        uuid wallet_id FK
+        uuid merchant_id FK
+        uuid payment_request_id FK
+        text type
+        numeric amount
+        numeric balance_after
+        uuid reference_id
+    }
+    REFUNDS {
+        uuid id PK
+        uuid payment_request_id FK
+        uuid merchant_id FK
+        numeric amount
+        text status
+    }
+    WEBHOOK_LOGS {
+        uuid id PK
+        uuid merchant_id FK
+        text event_type
+        text status
+        int attempt_count
+    }
+
+    USERS ||--o| WALLETS : "punya (role=user)"
+    USERS ||--o| MERCHANTS : "adalah (role=merchant)"
+    USERS ||--o{ REFRESH_TOKENS : punya
+    USERS ||--o{ PAYMENT_REQUESTS : membayar
+    MERCHANTS ||--o{ PAYMENT_REQUESTS : membuat
+    MERCHANTS ||--o{ WEBHOOK_LOGS : menerima
+    MERCHANTS ||--o{ REFUNDS : mengajukan
+    WALLETS ||--o{ TRANSACTIONS : "ledger entry"
+    MERCHANTS ||--o{ TRANSACTIONS : "ledger entry"
+    PAYMENT_REQUESTS ||--o{ TRANSACTIONS : menghasilkan
+    PAYMENT_REQUESTS ||--o| REFUNDS : "bisa punya"
+```
+
+**Catatan penting:** `merchants` dan `wallets` sama-sama merujuk ke `users` secara 1:1 — bukan tabel yang berdiri sendiri dengan login terpisah. Satu baris `users` dengan `role='merchant'` punya pasangan baris di `merchants` (menyimpan API key, callback URL, balance); `role='user'` punya pasangan baris di `wallets`. Ini artinya login dashboard (email/password/JWT) dan autentikasi Payment API (API key) sengaja dipisah — sama seperti Midtrans/Xendit membedakan akses dashboard dari akses server-to-server.
+
+## 3. Skema Tabel — Detail
+
+**`users`**
+
+| Kolom | Tipe | Keterangan |
+|---|---|---|
+| id | UUID PK | `uuidv7()` |
+| email | TEXT UNIQUE NOT NULL | |
+| password_hash | TEXT NOT NULL | Argon2id |
+| role | TEXT NOT NULL | CHECK IN ('user','merchant','admin') |
+| is_active | BOOLEAN NOT NULL DEFAULT true | untuk nonaktifkan akun (US5.5) |
+| created_at, updated_at | TIMESTAMPTZ | |
+
+**`wallets`** (1:1 dengan `users` ber-role `user`)
+
+| Kolom | Tipe | Keterangan |
+|---|---|---|
+| id | UUID PK | |
+| user_id | UUID UNIQUE NOT NULL FK → users | |
+| balance | NUMERIC(19,2) NOT NULL DEFAULT 0 | CHECK (balance >= 0) |
+| updated_at | TIMESTAMPTZ | |
+
+**`merchants`** (1:1 dengan `users` ber-role `merchant`)
+
+| Kolom | Tipe | Keterangan |
+|---|---|---|
+| id | UUID PK | |
+| user_id | UUID UNIQUE NOT NULL FK → users | |
+| business_name | TEXT NOT NULL | |
+| api_key_hash | TEXT UNIQUE NOT NULL | Hash, bukan plaintext — sama prinsip dengan password |
+| callback_url | TEXT NOT NULL | Default webhook target |
+| balance | NUMERIC(19,2) NOT NULL DEFAULT 0 | CHECK (balance >= 0) |
+
+**`payment_requests`**
+
+| Kolom | Tipe | Keterangan |
+|---|---|---|
+| id | UUID PK | |
+| merchant_id | UUID NOT NULL FK → merchants | |
+| amount | NUMERIC(19,2) NOT NULL | CHECK (amount > 0) |
+| description | TEXT | |
+| callback_url | TEXT NOT NULL | Bisa override default merchant per-invoice |
+| status | TEXT NOT NULL DEFAULT 'pending' | pending / paid / expired / refunded |
+| paid_by_user_id | UUID FK → users | NULL sampai dibayar |
+| expires_at | TIMESTAMPTZ NOT NULL | dari TTL configurable (PRD Bagian 9.3) |
+| paid_at | TIMESTAMPTZ | |
+
+**`transactions`** (ledger utama — audit trail semua pergerakan saldo)
+
+| Kolom | Tipe | Keterangan |
+|---|---|---|
+| id | UUID PK | |
+| wallet_id | UUID FK → wallets, nullable | |
+| merchant_id | UUID FK → merchants, nullable | |
+| payment_request_id | UUID FK → payment_requests, nullable | terisi untuk payment/refund |
+| type | TEXT NOT NULL | topup / topup_simulated / transfer_in / transfer_out / payment_in / payment_out / refund_in / refund_out |
+| amount | NUMERIC(19,2) NOT NULL | selalu positif — arah ditentukan `type` |
+| balance_after | NUMERIC(19,2) NOT NULL | snapshot saldo setelah entry ini, memudahkan audit tanpa replay penuh |
+| reference_id | UUID | mengaitkan baris-baris dari satu event yang sama (mis. dua sisi transfer) |
+
+*Constraint penting:* `CHECK ((wallet_id IS NOT NULL AND merchant_id IS NULL) OR (wallet_id IS NULL AND merchant_id IS NOT NULL))` — tepat satu pemilik per baris ("exclusive arc"), supaya satu tabel ini bisa jadi sumber tunggal untuk "semua transaksi" di admin panel (US5.1) tanpa perlu UNION dua tabel berbeda.
+
+**`refunds`**
+
+| Kolom | Tipe | Keterangan |
+|---|---|---|
+| id | UUID PK | |
+| payment_request_id | UUID NOT NULL FK → payment_requests | |
+| merchant_id | UUID NOT NULL FK → merchants | denormalized untuk query tanpa join |
+| amount | NUMERIC(19,2) NOT NULL | MVP: selalu sama dengan amount payment (refund penuh, bukan partial) |
+| status | TEXT NOT NULL DEFAULT 'pending' | pending / succeeded / failed |
+| reason | TEXT | |
+| processed_at | TIMESTAMPTZ | |
+
+**`webhook_logs`** (pengiriman keluar: PaySim → merchant)
+
+| Kolom | Tipe | Keterangan |
+|---|---|---|
+| id | UUID PK | |
+| merchant_id | UUID NOT NULL FK → merchants | |
+| event_type | TEXT NOT NULL | payment.succeeded / refund.succeeded / refund.failed |
+| payload | JSONB NOT NULL | body webhook yang dikirim |
+| target_url | TEXT NOT NULL | |
+| status | TEXT NOT NULL DEFAULT 'pending' | pending / delivered / retrying / failed |
+| attempt_count | INT NOT NULL DEFAULT 0 | |
+| next_retry_at | TIMESTAMPTZ | dipakai worker retry untuk cari job yang jatuh tempo |
+| response_status_code | INT | HTTP status dari endpoint merchant di percobaan terakhir |
+
+**`refresh_tokens`**
+
+| Kolom | Tipe | Keterangan |
+|---|---|---|
+| id | UUID PK | |
+| user_id | UUID NOT NULL FK → users | |
+| token_hash | TEXT UNIQUE NOT NULL | hash, bukan plaintext |
+| expires_at | TIMESTAMPTZ NOT NULL | |
+| revoked | BOOLEAN NOT NULL DEFAULT false | |
+
+## 4. DDL Lengkap
+
+```sql
+CREATE TABLE users (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('user', 'merchant', 'admin')),
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE wallets (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    user_id UUID NOT NULL UNIQUE REFERENCES users(id),
+    balance NUMERIC(19,2) NOT NULL DEFAULT 0 CHECK (balance >= 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE merchants (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    user_id UUID NOT NULL UNIQUE REFERENCES users(id),
+    business_name TEXT NOT NULL,
+    api_key_hash TEXT NOT NULL UNIQUE,
+    callback_url TEXT NOT NULL,
+    balance NUMERIC(19,2) NOT NULL DEFAULT 0 CHECK (balance >= 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE refresh_tokens (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    user_id UUID NOT NULL REFERENCES users(id),
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    revoked BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_refresh_tokens_user_id ON refresh_tokens(user_id);
+
+CREATE TABLE payment_requests (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    merchant_id UUID NOT NULL REFERENCES merchants(id),
+    amount NUMERIC(19,2) NOT NULL CHECK (amount > 0),
+    description TEXT,
+    callback_url TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'paid', 'expired', 'refunded')),
+    paid_by_user_id UUID REFERENCES users(id),
+    expires_at TIMESTAMPTZ NOT NULL,
+    paid_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_payment_requests_merchant_id ON payment_requests(merchant_id);
+CREATE INDEX idx_payment_requests_status ON payment_requests(status);
+CREATE INDEX idx_payment_requests_expires_at
+    ON payment_requests(expires_at) WHERE status = 'pending';
+
+CREATE TABLE transactions (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    wallet_id UUID REFERENCES wallets(id),
+    merchant_id UUID REFERENCES merchants(id),
+    payment_request_id UUID REFERENCES payment_requests(id),
+    type TEXT NOT NULL CHECK (type IN (
+        'topup', 'topup_simulated', 'transfer_in', 'transfer_out',
+        'payment_in', 'payment_out', 'refund_in', 'refund_out'
+    )),
+    amount NUMERIC(19,2) NOT NULL CHECK (amount > 0),
+    balance_after NUMERIC(19,2) NOT NULL,
+    reference_id UUID,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT chk_exactly_one_owner CHECK (
+        (wallet_id IS NOT NULL AND merchant_id IS NULL) OR
+        (wallet_id IS NULL AND merchant_id IS NOT NULL)
+    )
+);
+CREATE INDEX idx_transactions_wallet_id ON transactions(wallet_id, created_at DESC);
+CREATE INDEX idx_transactions_merchant_id ON transactions(merchant_id, created_at DESC);
+CREATE INDEX idx_transactions_reference_id ON transactions(reference_id);
+
+CREATE TABLE refunds (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    payment_request_id UUID NOT NULL REFERENCES payment_requests(id),
+    merchant_id UUID NOT NULL REFERENCES merchants(id),
+    amount NUMERIC(19,2) NOT NULL CHECK (amount > 0),
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'succeeded', 'failed')),
+    reason TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    processed_at TIMESTAMPTZ
+);
+CREATE INDEX idx_refunds_payment_request_id ON refunds(payment_request_id);
+CREATE INDEX idx_refunds_merchant_id ON refunds(merchant_id);
+
+CREATE TABLE webhook_logs (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    merchant_id UUID NOT NULL REFERENCES merchants(id),
+    event_type TEXT NOT NULL,
+    payload JSONB NOT NULL,
+    target_url TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'delivered', 'retrying', 'failed')),
+    attempt_count INT NOT NULL DEFAULT 0,
+    last_attempted_at TIMESTAMPTZ,
+    next_retry_at TIMESTAMPTZ,
+    response_status_code INT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_webhook_logs_merchant_id ON webhook_logs(merchant_id);
+CREATE INDEX idx_webhook_logs_status ON webhook_logs(status);
+CREATE INDEX idx_webhook_logs_next_retry_at
+    ON webhook_logs(next_retry_at) WHERE status = 'retrying';
+```
+
+## 5. Strategi Konkurensi & Locking
+
+Pola dasar untuk **semua** operasi yang mengubah saldo (top-up, transfer, payment, refund): kunci baris dengan `SELECT ... FOR UPDATE` di dalam satu DB transaction sebelum membaca/mengubah saldo.
+
+```sql
+BEGIN;
+
+-- Transfer P2P melibatkan DUA wallet — kunci dalam urutan ID yang KONSISTEN
+-- (mis. selalu ID lebih kecil dulu), apa pun arah transfernya
+SELECT balance FROM wallets WHERE id = $id_lebih_kecil FOR UPDATE;
+SELECT balance FROM wallets WHERE id = $id_lebih_besar FOR UPDATE;
+
+-- cek saldo cukup di application code, lalu:
+UPDATE wallets SET balance = balance - $amount, updated_at = now()
+    WHERE id = $pengirim_id;
+UPDATE wallets SET balance = balance + $amount, updated_at = now()
+    WHERE id = $penerima_id;
+
+INSERT INTO transactions (wallet_id, type, amount, balance_after, reference_id)
+    VALUES ($pengirim_id, 'transfer_out', $amount, $saldo_baru_pengirim, $ref_id);
+INSERT INTO transactions (wallet_id, type, amount, balance_after, reference_id)
+    VALUES ($penerima_id, 'transfer_in', $amount, $saldo_baru_penerima, $ref_id);
+
+COMMIT;
+```
+
+**Kenapa urutan locking harus konsisten:** kalau dua transfer terjadi bersamaan antara wallet A dan B tapi arah berlawanan (A→B dan B→A), dan masing-masing mengunci wallet dalam urutan berbeda, keduanya bisa saling menunggu selamanya (**deadlock**). Solusi standarnya: selalu kunci wallet dengan ID lebih kecil dulu, terlepas dari arah transfernya. Ini detail yang gampang terlewat tapi sering jadi pembeda antara "paham transaction" dan "paham transaction secara mendalam."
+
+Constraint `balance >= 0` di level database (Bagian 4) adalah lapisan pertahanan kedua — kalaupun ada bug di application code, database akan menolak update yang membuat saldo negatif.
+
+## 6. Desain Redis — Idempotency-Key
+
+```
+Key:   idempotency:{endpoint}:{idempotency_key}
+Value: JSON { status: "processing" | "completed", response_code, response_body }
+TTL:   24 jam
+```
+
+Alur:
+1. Request masuk dengan header `Idempotency-Key`.
+2. `SET key value NX` (atomic — mencegah race condition antara dua request dengan key sama yang datang bersamaan). Kalau gagal (key sudah ada):
+   - status `completed` → langsung kembalikan `response_body` yang tersimpan, tanpa proses ulang.
+   - status `processing` → ada request lain untuk key yang sama sedang berjalan, kembalikan `409 Conflict`.
+3. Kalau `SET NX` berhasil → proses request seperti biasa, lalu `SET` ulang key dengan status `completed` + response yang dihasilkan.
+
+## 7. Urutan Migrasi
+
+Mengikuti dependency foreign key, sesuai konvensi `golang-migrate`:
+
+1. `000001_create_users`
+2. `000002_create_wallets`
+3. `000003_create_merchants`
+4. `000004_create_refresh_tokens`
+5. `000005_create_payment_requests`
+6. `000006_create_transactions`
+7. `000007_create_refunds`
+8. `000008_create_webhook_logs`
+
+## 8. Langkah Selanjutnya
+
+1. Desain arsitektur — struktur layer/folder, pembagian package, keputusan detail implementasi (GORM vs sqlc+pgx, dsb.)
+2. Mulai eksekusi Tasks dari Fase 0
