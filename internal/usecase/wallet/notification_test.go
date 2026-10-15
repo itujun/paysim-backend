@@ -85,18 +85,136 @@ func TestHandleTopupNotification_NoOps(t *testing.T) {
 	}
 }
 
-// Sampai T1.15, notifikasi sukses DITOLAK (rollback, 500) agar Midtrans mengulang — bukan
-// dibalas 200 lalu hilang tanpa credit.
-func TestHandleTopupNotification_SuccessNotYetCredited(t *testing.T) {
-	e := newTopupEnv()
-	_, tp := e.seedPending(t, 50_000_00)
-	err := e.notify(tp, domain.TopupSuccess, "settlement")
-	if !errors.Is(err, errCreditNotImplemented) {
-		t.Fatalf("err = %v; want errCreditNotImplemented", err)
+func (e *topupEnv) balance(t *testing.T, w domain.Wallet) domain.Money {
+	t.Helper()
+	got, err := e.ledger.GetByUserID(context.Background(), w.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got.Balance
+}
+
+// assertCreditedOnce: saldo naik tepat sekali, tepat satu entri ledger topup yang menunjuk
+// top-up ini, dan status success + settled_at — semuanya dari commit yang sama.
+func (e *topupEnv) assertCreditedOnce(t *testing.T, w domain.Wallet, tp domain.Topup, start domain.Money) {
+	t.Helper()
+	if got := e.balance(t, w); got != start+tp.Amount {
+		t.Errorf("saldo = %s; want %s (credit tepat sekali)", got, start+tp.Amount)
+	}
+	entries := e.ledger.EntriesOf(w.ID)
+	if len(entries) != 1 {
+		t.Fatalf("entri ledger = %d; want 1", len(entries))
+	}
+	en := entries[0]
+	if en.Type != domain.TransactionTopup || en.Amount != tp.Amount || en.BalanceAfter != start+tp.Amount ||
+		en.ReferenceID == nil || *en.ReferenceID != tp.ID {
+		t.Errorf("entri = %+v; want topup %s, balance_after %s, reference_id = topups.id %s", en, tp.Amount, start+tp.Amount, tp.ID)
+	}
+	got := e.stored(t, tp)
+	if got.Status != domain.TopupSuccess || got.SettledAt == nil || !got.SettledAt.Equal(fixedNow) {
+		t.Errorf("top-up = %+v; want success, settled_at = now", got)
+	}
+}
+
+func (e *topupEnv) assertUncredited(t *testing.T, w domain.Wallet, tp domain.Topup, start domain.Money) {
+	t.Helper()
+	if got := e.balance(t, w); got != start {
+		t.Errorf("saldo = %s; want tetap %s", got, start)
+	}
+	if n := len(e.ledger.EntriesOf(w.ID)); n != 0 {
+		t.Errorf("entri ledger = %d; want 0", n)
 	}
 	if got := e.stored(t, tp); got.Status != domain.TopupPending || got.SettledAt != nil {
-		t.Errorf("top-up = %+v; want tetap pending", got)
+		t.Errorf("top-up = %+v; want tetap pending (rollback total)", got)
 	}
+}
+
+func TestHandleTopupNotification_SettlementCredits(t *testing.T) {
+	for _, gw := range []string{"settlement", "capture"} { // capture = kartu dengan fraud_status accept
+		t.Run(gw, func(t *testing.T) {
+			e := newTopupEnv()
+			w, tp := e.seedPending(t, 50_000_00)
+			if err := e.notify(tp, domain.TopupSuccess, gw); err != nil {
+				t.Fatal(err)
+			}
+			e.assertCreditedOnce(t, w, tp, 0)
+
+			// Duplikat setelah success → no-op (tanpa credit kedua).
+			if err := e.notify(tp, domain.TopupSuccess, gw); err != nil {
+				t.Fatalf("duplikat: err = %v", err)
+			}
+			e.assertCreditedOnce(t, w, tp, 0)
+		})
+	}
+}
+
+// Pemilik nonaktif tetap di-credit: uang sudah dibayar di gateway.
+func TestHandleTopupNotification_CreditsInactiveOwner(t *testing.T) {
+	e := newTopupEnv()
+	w, tp := e.seedPending(t, 50_000_00)
+	e.ledger.SetOwnerActive(w.UserID, false)
+	if err := e.notify(tp, domain.TopupSuccess, "settlement"); err != nil {
+		t.Fatal(err)
+	}
+	e.assertCreditedOnce(t, w, tp, 0)
+}
+
+// Midtrans bisa mengirim settlement yang sama berkali-kali secara paralel. Di memory, mutex
+// global WithinTx menyerialkan semuanya; di Postgres yang menjaga adalah FOR UPDATE baris topups
+// (diverifikasi e2e manual + mutation test di T1.15, otomatis di T1.18).
+func TestHandleTopupNotification_ConcurrentSettlementCreditsOnce(t *testing.T) {
+	e := newTopupEnv()
+	w, tp := e.seedPending(t, 50_000_00)
+	e.gateway.notif = domain.TopupNotification{OrderID: tp.OrderID, Amount: tp.Amount, Status: domain.TopupSuccess, GatewayStatus: "settlement"}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 20)
+	start := make(chan struct{})
+	for range 20 {
+		wg.Go(func() {
+			<-start
+			errs <- e.svc.HandleTopupNotification(context.Background(), nil)
+		})
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Errorf("err = %v; want nil (duplikat = no-op)", err)
+		}
+	}
+	e.assertCreditedOnce(t, w, tp, 0)
+}
+
+// Credit melewati MaxMoney → rollback total (status tetap pending, saldo & ledger utuh).
+func TestHandleTopupNotification_OverflowRollsBack(t *testing.T) {
+	e := newTopupEnv()
+	w, tp := e.seedPending(t, 50_000_00)
+	start := domain.MaxMoney - 10_000_00
+	if err := e.ledger.WithinTx(context.Background(), func(ctx context.Context, r domain.Repos) error {
+		return r.Wallets.UpdateBalance(ctx, w.ID, start)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	err := e.notify(tp, domain.TopupSuccess, "settlement")
+	if !errors.Is(err, domain.ErrMoneyOverflow) {
+		t.Fatalf("err = %v; want ErrMoneyOverflow", err)
+	}
+	e.assertUncredited(t, w, tp, start)
+}
+
+// Insert ledger gagal setelah saldo di-update → saldo & status ikut rollback.
+func TestHandleTopupNotification_LedgerFailureRollsBack(t *testing.T) {
+	e := newTopupEnv()
+	w, tp := e.seedPending(t, 50_000_00)
+	e.svc.tx = &spyTx{inner: e.ledger, failInsert: 1}
+
+	if err := e.notify(tp, domain.TopupSuccess, "settlement"); !errors.Is(err, errInjected) {
+		t.Fatalf("err = %v; want errInjected", err)
+	}
+	e.assertUncredited(t, w, tp, 0)
 }
 
 // Settlement untuk top-up yang sudah failed (mis. ditandai PaySim karena timeout Snap) =

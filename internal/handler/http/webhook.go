@@ -34,7 +34,7 @@ const maxNotificationBody = maxJSONBody
 //
 // Midtrans mengulang notifikasi selama respons bukan 2xx. Karena itu 2xx dibalas untuk semua
 // hasil yang tidak akan berubah bila diulang (sukses, duplikat, anomali yang dicatat ERROR),
-// dan non-2xx hanya untuk kegagalan yang bisa pulih dengan retry (DB, T1.15 belum ada) atau
+// dan non-2xx hanya untuk kegagalan yang bisa pulih dengan retry (mis. DB putus) atau
 // request yang memang bukan dari Midtrans.
 func (h *WebhookHandler) Midtrans(c *gin.Context) {
 	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxNotificationBody))
@@ -59,6 +59,7 @@ func (h *WebhookHandler) Midtrans(c *gin.Context) {
 		return
 	case errors.Is(err, domain.ErrTopupAmountMismatch),
 		errors.Is(err, domain.ErrTopupStatusConflict),
+		errors.Is(err, domain.ErrMoneyOverflow), // credit melewati MaxMoney: tx rollback, tetap pending
 		errors.Is(err, wallet.ErrNotificationIgnored):
 		// Diulang pun hasilnya sama → 200 agar Midtrans berhenti, tetapi dicatat ERROR
 		// (middleware.Logger) untuk rekonsiliasi manual.

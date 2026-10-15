@@ -14,9 +14,6 @@ var (
 	// ErrNotificationIgnored: status gateway tidak relevan untuk top-up (refund, chargeback,
 	// dll.). Tidak ada yang diubah, tetapi perlu dicatat karena bisa berarti uang berpindah.
 	ErrNotificationIgnored = errors.New("wallet: status notifikasi gateway diabaikan")
-	// errCreditNotImplemented: credit wallet dikerjakan di T1.15. Sampai saat itu notifikasi
-	// sukses ditolak (500) agar Midtrans mengulang, bukan dianggap selesai lalu hilang.
-	errCreditNotImplemented = errors.New("wallet: credit top-up belum diimplementasikan (T1.15)")
 )
 
 // HandleTopupNotification memproses notifikasi HTTP dari payment gateway.
@@ -25,9 +22,14 @@ var (
 //  2. Baris top-up dikunci (FOR UPDATE) lalu status diputuskan domain.Topup.Apply di tx yang
 //     sama — notifikasi ganda untuk satu order diproses berurutan, yang kedua jadi no-op.
 //  3. Nominal notifikasi wajib sama dengan nominal tersimpan; selisih tidak pernah diterapkan.
+//  4. Transisi ke success meng-credit wallet di tx yang SAMA: lock wallet → Credit →
+//     UpdateBalance → entri ledger topup (reference_id = topups.id) → UpdateStatus. Urutan lock
+//     selalu topups → wallet (tidak ada jalur yang mengunci sebaliknya), jadi tidak bisa deadlock.
+//     Status success & credit selalu commit bersama, atau rollback bersama.
 //
 // nil = selesai (termasuk duplikat/terlambat) → handler membalas 2xx agar gateway berhenti
-// mengulang. ErrTopupAmountMismatch, domain.ErrTopupStatusConflict, ErrNotificationIgnored juga
+// mengulang. ErrTopupAmountMismatch, domain.ErrTopupStatusConflict, ErrNotificationIgnored, dan
+// domain.ErrMoneyOverflow (credit melewati MaxMoney; tx rollback, top-up tetap pending) juga
 // dibalas 2xx (mengulang tidak mengubah hasil) tetapi wajib dicatat ERROR untuk rekonsiliasi.
 func (s *Service) HandleTopupNotification(ctx context.Context, body []byte) error {
 	n, err := s.gateway.ParseNotification(body)
@@ -58,9 +60,34 @@ func (s *Service) HandleTopupNotification(ctx context.Context, body []byte) erro
 		if !changed {
 			return nil
 		}
+		// Topup.Apply satu-satunya penentu transisi; di sini hanya bereaksi pada hasilnya.
 		if t.Status == domain.TopupSuccess {
-			return errCreditNotImplemented // TODO(T1.15): credit wallet + ledger topup di tx ini
+			if err := creditTopup(ctx, r, t); err != nil {
+				return fmt.Errorf("order_id=%s: credit wallet: %w", n.OrderID, err)
+			}
 		}
 		return r.Topups.UpdateStatus(ctx, t)
 	})
+}
+
+// creditTopup menambah saldo wallet pemilik top-up + entri ledger topup. Dipanggil di dalam tx
+// yang sudah mengunci baris topups. Pemilik nonaktif tetap di-credit: uangnya sudah dibayar di
+// gateway, menolak credit sama dengan menghilangkan uang user.
+func creditTopup(ctx context.Context, r domain.Repos, t domain.Topup) error {
+	ws, err := r.Wallets.LockByIDs(ctx, t.WalletID)
+	if err != nil {
+		return err // ErrWalletNotFound mustahil (FK topups.wallet_id) → 500
+	}
+	w := &ws[0]
+	if err := w.Credit(t.Amount); err != nil {
+		return err
+	}
+	if err := r.Wallets.UpdateBalance(ctx, w.ID, w.Balance); err != nil {
+		return err
+	}
+	entry, err := domain.NewWalletEntry(*w, domain.TransactionTopup, t.Amount, domain.EntryRef{ReferenceID: new(t.ID)})
+	if err != nil {
+		return err
+	}
+	return r.Transactions.Insert(ctx, entry)
 }
