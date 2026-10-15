@@ -5,7 +5,9 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/caarlos0/env/v11"
@@ -24,6 +26,7 @@ type Config struct {
 	Postgres PostgresConfig
 	Redis    RedisConfig
 	Auth     AuthConfig
+	Midtrans MidtransConfig
 }
 
 type AppConfig struct {
@@ -58,6 +61,32 @@ type AuthConfig struct {
 	AccessTTL  time.Duration `env:"JWT_ACCESS_TTL" envDefault:"15m"`
 	RefreshTTL time.Duration `env:"JWT_REFRESH_TTL" envDefault:"168h"`
 }
+
+const (
+	MidtransSandbox    = "sandbox"
+	MidtransProduction = "production"
+)
+
+// MidtransConfig: environment Midtrans independen dari APP_ENV — deploy production PaySim
+// tetap memakai Midtrans Sandbox (tidak ada uang asli).
+type MidtransConfig struct {
+	// ServerKey rahasia: Basic Auth ke Snap/Core API & bahan signature webhook.
+	ServerKey string `env:"MIDTRANS_SERVER_KEY,required,notEmpty"`
+	// ClientKey publik; hanya dibutuhkan frontend bila memakai popup snap.js (alur redirect tidak).
+	ClientKey string `env:"MIDTRANS_CLIENT_KEY"`
+	Env       string `env:"MIDTRANS_ENV" envDefault:"sandbox"`
+	// NotificationURL opsional: dikirim sebagai header X-Override-Notification per transaksi
+	// (dev via tunnel). Kosong → Midtrans memakai Notification URL di dashboard.
+	NotificationURL string `env:"MIDTRANS_NOTIFICATION_URL"`
+	// Timeout panggilan HTTP ke Midtrans. Wajib < HTTP_REQUEST_TIMEOUT agar error Midtrans
+	// masih sempat dipetakan ke response sebelum deadline request habis.
+	Timeout time.Duration `env:"MIDTRANS_TIMEOUT" envDefault:"8s"`
+}
+
+// midtransSandboxKeyPrefix: key sandbox berawalan "SB-"; dipakai di production = salah konfigurasi.
+const midtransSandboxKeyPrefix = "SB-"
+
+func (c MidtransConfig) IsProduction() bool { return c.Env == MidtransProduction }
 
 // minJWTSecretLen: HS256 memakai kunci 256-bit; secret lebih pendek melemahkan signature.
 const minJWTSecretLen = 32
@@ -106,5 +135,27 @@ func (c *Config) validate() error {
 	if c.Auth.AccessTTL <= 0 || c.Auth.RefreshTTL <= c.Auth.AccessTTL {
 		errs = append(errs, errors.New("JWT_ACCESS_TTL harus > 0 dan JWT_REFRESH_TTL harus > JWT_ACCESS_TTL"))
 	}
+	errs = append(errs, c.Midtrans.validate(c.HTTP.RequestTimeout)...)
 	return errors.Join(errs...)
+}
+
+func (c MidtransConfig) validate(requestTimeout time.Duration) []error {
+	var errs []error
+	if !slices.Contains([]string{MidtransSandbox, MidtransProduction}, c.Env) {
+		errs = append(errs, fmt.Errorf("MIDTRANS_ENV %q tidak valid (sandbox | production)", c.Env))
+	}
+	// Akun sandbox lama bisa punya key tanpa prefix, jadi hanya kombinasi yang pasti salah ditolak.
+	if c.IsProduction() && (strings.HasPrefix(c.ServerKey, midtransSandboxKeyPrefix) ||
+		strings.HasPrefix(c.ClientKey, midtransSandboxKeyPrefix)) {
+		errs = append(errs, errors.New("MIDTRANS_ENV=production tetapi key berawalan SB- (key sandbox)"))
+	}
+	if c.NotificationURL != "" {
+		if u, err := url.Parse(c.NotificationURL); err != nil || u.Scheme != "https" || u.Host == "" {
+			errs = append(errs, errors.New("MIDTRANS_NOTIFICATION_URL harus URL absolut https:// (Midtrans tidak bisa menjangkau localhost)"))
+		}
+	}
+	if c.Timeout <= 0 || c.Timeout >= requestTimeout {
+		errs = append(errs, errors.New("MIDTRANS_TIMEOUT harus > 0 dan < HTTP_REQUEST_TIMEOUT"))
+	}
+	return errs
 }

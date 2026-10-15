@@ -63,6 +63,11 @@ services:
       REDIS_URL: redis://redis:6379/0
       # Compose langsung gagal (bukan app yang crash) jika belum diisi di .env
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET wajib diisi di .env (openssl rand -base64 48)}
+      MIDTRANS_SERVER_KEY: ${MIDTRANS_SERVER_KEY:?MIDTRANS_SERVER_KEY wajib diisi di .env (dashboard Midtrans → Access Keys)}
+      MIDTRANS_CLIENT_KEY: ${MIDTRANS_CLIENT_KEY:-}
+      MIDTRANS_ENV: ${MIDTRANS_ENV:-sandbox}
+      MIDTRANS_NOTIFICATION_URL: ${MIDTRANS_NOTIFICATION_URL:-}
+      MIDTRANS_TIMEOUT: ${MIDTRANS_TIMEOUT:-8s}
     ports:
       - "${HTTP_PORT:-8080}:8080"
     depends_on:

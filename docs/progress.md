@@ -2,7 +2,7 @@
 
 *Jembatan antar sesi. Baca di awal sesi, perbarui di commit yang sama dengan task yang diselesaikan. Ringkas: posisi, keputusan + alasan, isu terbuka. Detail perubahan ada di `git log --grep "T<id>"`.*
 
-**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — Auth & RBAC (T1.1–T1.7), fondasi wallet/ledger (T1.8), get balance (T1.9), transfer P2P (T1.10), test konkurensi transfer (T1.11) selesai → berikutnya T1.12 (setup Midtrans) / T1.13 (top-up)
+**Terakhir diperbarui:** 2026-10-16 · **Posisi:** Fase 1 — Auth & RBAC (T1.1–T1.7), fondasi wallet/ledger (T1.8), get balance (T1.9), transfer P2P (T1.10), test konkurensi transfer (T1.11), setup Midtrans (T1.12) selesai → berikutnya migrasi `000007_create_topups` + T1.13 (top-up)
 
 ## Status Task
 
@@ -37,6 +37,7 @@
 | T1.9 | Get balance — `GET /api/wallet/balance` (role `user`), `Money.MarshalJSON`, memory `UserRepository` memakai `Ledger` bersama, `make lint` dipin v2.14.0 | ✅ | `740c976`, `d69dc55`, `209b28c` |
 | T1.10 | Transfer P2P — `POST /api/wallet/transfer` (role `user`), by `to_wallet_id`, `Money.UnmarshalJSON`, `Wallet.OwnerActive`, guard urutan lock di memory `Ledger` | ✅ | `b97279f` (refactor `ValidationError`), `e1c2cbe` |
 | T1.11 | Test konkurensi transfer `wallettest.RunTransferConcurrency` (memory sekarang, Postgres di T1.18) | ✅ | `b108fef` |
+| T1.12 | Setup Midtrans Sandbox: `config.MidtransConfig` (+ `.env.example`, compose), smoke test Snap API sandbox → 201 | ✅ | (commit ini) |
 
 **Rencana auth yang disepakati:** access token JWT HS256 15 menit (`sub`, `role`, `iss`, `aud`, `jti`); refresh token opaque 32 byte acak, disimpan sebagai SHA-256, TTL 7 hari, rotasi dalam satu tx `FOR UPDATE`, reuse token ter-revoke → revoke seluruh family. Password Argon2id (m=19MiB, t=2, p=1, format PHC); API key merchant SHA-256 (perlu lookup via index UNIQUE). Register user/merchant atomik (users + wallets / users + merchants) di repository. Email duplikat → `409 EMAIL_ALREADY_EXISTS` (409 = konflik state, dibedakan lewat `error.code`). Refresh token dikirim via **cookie httpOnly** (`Secure; SameSite=Strict; Path=/api/auth`), access token di JSON body.
 
@@ -46,7 +47,7 @@
 |---|---|
 | Tabel `wallets` ikut di T0.5 (task hanya sebut users + merchants) | Menjaga penomoran migrasi `000001`–`000003` sesuai urutan di database-design Bagian 7 |
 | Semua route di bawah `/api/...`; health = `/api/health/live` & `/api/health/ready` | Caddy meneruskan `/api/*` tanpa strip prefix. `live` = proses hidup, `ready` = DB & Redis terjangkau (503 jika tidak) |
-| Env var wajib ditambah per fase (sekarang `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`) | Tidak memaksa isi secret palsu sebelum fiturnya ada. `JWT_SECRET` ✅ T1.3 (compose gagal cepat via `${JWT_SECRET:?}`), Midtrans di T1.13, `WEBHOOK_HMAC_SECRET` di T2.6 — sekaligus ke `.env.example` |
+| Env var wajib ditambah per fase (sekarang `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`) | Tidak memaksa isi secret palsu sebelum fiturnya ada. `JWT_SECRET` ✅ T1.3 (compose gagal cepat via `${JWT_SECRET:?}`), Midtrans ✅ T1.12 (`MIDTRANS_SERVER_KEY` wajib; `CLIENT_KEY`, `ENV`, `NOTIFICATION_URL`, `TIMEOUT` opsional — `MIDTRANS_ENV` terpisah dari `APP_ENV`, `TIMEOUT` < `HTTP_REQUEST_TIMEOUT`, key `SB-` ditolak bila `MIDTRANS_ENV=production`), `WEBHOOK_HMAC_SECRET` di T2.6 — sekaligus ke `.env.example` |
 | Go 1.26.5 (`go.mod`, Dockerfile `golang:1.26-alpine`, CI via `go-version-file`) | Versi yang terpasang lokal. `CLAUDE.md` menyebut 1.27.x — belum disamakan |
 | Linter `misspell` dimatikan | Kamus bahasa Inggris, menandai komentar berbahasa Indonesia |
 | zap `DisableStacktrace = true` | Stack trace otomatis di log 4xx hanya noise; panic tetap pakai `zap.Stack` di `middleware.Recovery` |
@@ -118,6 +119,8 @@
 | **T2.5 (Idempotency-Key) dimajukan**: dikerjakan setelah T1.18, sebelum Fase 3 | Transfer belum aman di-retry; frontend tidak boleh dibangun di atas endpoint yang double-spend |
 | Tabel `topups` = migrasi `000007`; `payment_requests` → `000008`, `refunds` → `000009`, `webhook_logs` → `000010` | Gerbang idempotensi webhook Midtrans. Komentar di `000006` & database-design Bagian 7 ikut diperbarui |
 | T1.16 di balik env `ENABLE_SIMULATED_TOPUP` (default `false` di production) | Endpoint menambah saldo tanpa pembayaran; hanya cadangan demo. Wajib masuk `routePolicy` + rate limit |
+| Smoke test T1.12: `POST app.sandbox.midtrans.com/snap/v1/transactions` (Basic Auth `ServerKey:`) → `201 {token, redirect_url}`. **Get Status API membalas HTTP 200 walau transaksi tidak ada** — status asli di body (`"status_code":"404"`) | Klien `external/midtrans` (T1.13) wajib memeriksa `status_code` di body, bukan hanya status HTTP |
+| Top-up: alur **redirect** (`redirect_url`), klien HTTP tipis sendiri di `internal/external/midtrans` (bukan SDK `midtrans-go`), `order_id = topups.id` (UUIDv7, ≤ 50 karakter), nominal top-up wajib rupiah utuh (`gross_amount` IDR harus integer) | Satu endpoint Snap tidak sebanding dengan dependency baru; timeout/error terkendali & bisa diuji via `httptest`. Redirect → backend tak memakai Client Key |
 | Helper error di `internal/handler/http/response` | Format `{ "error": { code, message } }` dipakai handler & middleware dari satu tempat |
 
 ## Isu Terbuka
