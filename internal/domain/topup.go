@@ -175,7 +175,7 @@ type TopupTxRepository interface {
 	// Create menyimpan top-up baru di dalam tx (top-up simulasi: insert → success → credit
 	// dalam satu commit). Baris baru otomatis terkunci sampai tx selesai.
 	Create(ctx context.Context, t Topup) error
-	// LockByOrderID mengunci top-up (SELECT ... FOR UPDATE). ErrNotFound jika tidak ada.
+	// LockByOrderID mengunci top-up (SELECT ... FOR NO KEY UPDATE). ErrNotFound jika tidak ada.
 	LockByOrderID(ctx context.Context, orderID string) (Topup, error)
 	// UpdateStatus menyimpan Status, SettledAt, dan UpdatedAt hasil Apply.
 	UpdateStatus(ctx context.Context, t Topup) error

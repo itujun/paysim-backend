@@ -19,7 +19,7 @@ var (
 // HandleTopupNotification memproses notifikasi HTTP dari payment gateway.
 //
 //  1. Signature diverifikasi gateway SEBELUM menyentuh DB (payload palsu ditolak murah).
-//  2. Baris top-up dikunci (FOR UPDATE) lalu status diputuskan domain.Topup.Apply di tx yang
+//  2. Baris top-up dikunci (FOR NO KEY UPDATE) lalu status diputuskan domain.Topup.Apply di tx yang
 //     sama — notifikasi ganda untuk satu order diproses berurutan, yang kedua jadi no-op.
 //  3. Nominal notifikasi wajib sama dengan nominal tersimpan; selisih tidak pernah diterapkan.
 //  4. Transisi ke success meng-credit wallet di tx yang SAMA: lock wallet → Credit →

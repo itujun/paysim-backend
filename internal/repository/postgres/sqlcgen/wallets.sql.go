@@ -64,7 +64,7 @@ FROM wallets w
 JOIN users u ON u.id = w.user_id
 WHERE w.id = ANY($1::uuid[])
 ORDER BY w.id
-FOR UPDATE OF w
+FOR NO KEY UPDATE OF w
 `
 
 type LockWalletsByIDsRow struct {
@@ -75,8 +75,13 @@ type LockWalletsByIDsRow struct {
 // Mengunci beberapa wallet sekaligus. ORDER BY id membuat lock diambil berurutan ID naik
 // (LockRows berjalan di atas Sort), apa pun urutan input — dua transfer berlawanan arah
 // (A→B dan B→A) mengunci dalam urutan sama sehingga tidak bisa deadlock.
-// FOR UPDATE OF w: yang dikunci hanya baris wallet; users hanya dibaca (status pemilik ikut
-// terbaca di snapshot yang sama, tanpa query terpisah di dalam tx).
+// OF w: yang dikunci hanya baris wallet; users hanya dibaca (status pemilik ikut terbaca di
+// snapshot yang sama, tanpa query terpisah di dalam tx).
+// FOR NO KEY UPDATE (bukan FOR UPDATE): saldo bukan kolom key, dan mode ini TIDAK bentrok dengan
+// FOR KEY SHARE yang diambil setiap INSERT baris anak ber-FK (transactions, topups). Dengan
+// FOR UPDATE, tx yang menyisipkan anak lalu mengunci wallet saling menunggu → deadlock
+// (terbukti T1.16: 20 top-up simulasi serentak → 30 deadlock; NO KEY UPDATE → 0). Tetap saling
+// eksklusif antar-pengunci wallet, jadi Debit/Credit tetap serial.
 func (q *Queries) LockWalletsByIDs(ctx context.Context, ids []uuid.UUID) ([]LockWalletsByIDsRow, error) {
 	rows, err := q.db.Query(ctx, lockWalletsByIDs, ids)
 	if err != nil {

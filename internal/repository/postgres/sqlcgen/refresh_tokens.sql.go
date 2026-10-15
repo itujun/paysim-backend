@@ -50,7 +50,7 @@ SELECT rt.id, rt.user_id, rt.family_id, rt.token_hash, rt.expires_at, rt.revoked
 FROM refresh_tokens rt
 JOIN users u ON u.id = rt.user_id
 WHERE rt.token_hash = $1
-FOR UPDATE OF rt
+FOR NO KEY UPDATE OF rt
 `
 
 type GetRefreshTokenWithOwnerForUpdateRow struct {
@@ -61,8 +61,9 @@ type GetRefreshTokenWithOwnerForUpdateRow struct {
 // Mengambil token beserta pemiliknya dalam SATU query di dalam tx rotasi, agar tidak ada
 // query DB yang bisa gagal setelah COMMIT (token lama sudah revoked tapi token baru belum
 // sampai ke klien → retry klien terbaca sebagai reuse → sesi sah ikut mati).
-// FOR UPDATE OF rt: hanya baris token yang dikunci (bukan users). Request kedua dengan token
-// yang sama menunggu di sini, lalu melihat revoked = true (sudah dirotasi request pertama).
+// OF rt: hanya baris token yang dikunci (bukan users). Request kedua dengan token yang sama
+// menunggu di sini, lalu melihat revoked = true (sudah dirotasi request pertama).
+// FOR NO KEY UPDATE: konvensi lock baris yang kolom key-nya tidak diubah (lihat LockWalletsByIDs).
 func (q *Queries) GetRefreshTokenWithOwnerForUpdate(ctx context.Context, tokenHash string) (GetRefreshTokenWithOwnerForUpdateRow, error) {
 	row := q.db.QueryRow(ctx, getRefreshTokenWithOwnerForUpdate, tokenHash)
 	var i GetRefreshTokenWithOwnerForUpdateRow

@@ -17,7 +17,7 @@ var (
 	errTopupOrderIDUnique = errors.New("memory: melanggar UNIQUE topups.order_id")
 	errTopupCheck         = errors.New("memory: melanggar CHECK topups")
 	errTopupWalletFK      = errors.New("memory: melanggar FK topups.wallet_id")
-	errFKLockUpgrade      = errors.New("memory: insert topups sebelum wallet dikunci (FK KEY SHARE → FOR UPDATE berpotensi deadlock di Postgres)")
+	errFKLockUpgrade      = errors.New("memory: insert topups sebelum wallet dikunci (konvensi kunci induk dulu; FK KEY SHARE → FOR UPDATE = deadlock)")
 )
 
 // TopupRepository menyimpan top-up di Ledger yang sama dengan wallet (FK wallet_id ikut
@@ -121,9 +121,12 @@ func (r TopupRepository) All() []domain.Topup {
 
 // Create (dalam tx): mu sudah dipegang WithinTx; rollback membuang baris lewat snapshot.
 //
-// Wallet pemilik WAJIB sudah dikunci tx ini (errFKLockUpgrade). Di Postgres, INSERT memeriksa FK
-// dengan FOR KEY SHARE pada baris wallet; FOR UPDATE sesudahnya oleh dua tx serentak = deadlock.
-// Mutex global tidak bisa deadlock, jadi pola itu hanya ketahuan lewat guard ini.
+// Wallet pemilik WAJIB sudah dikunci tx ini (errFKLockUpgrade): konvensi "kunci induk sebelum
+// INSERT anak ber-FK". Di Postgres, INSERT memeriksa FK dengan FOR KEY SHARE pada baris wallet;
+// bila wallet dikunci FOR UPDATE sesudahnya, dua tx serentak deadlock. LockWalletsByIDs kini
+// FOR NO KEY UPDATE (tidak bentrok), jadi guard ini lapisan kedua — tetap dijaga agar jalur yang
+// suatu saat memakai FOR UPDATE tidak diam-diam kembali ke pola deadlock. Mutex global tidak bisa
+// deadlock, jadi pola itu hanya ketahuan lewat guard ini.
 func (s *txScope) Create(_ context.Context, t domain.Topup) error {
 	if s.closed.Load() {
 		return errTxClosed
@@ -134,7 +137,7 @@ func (s *txScope) Create(_ context.Context, t domain.Topup) error {
 	return s.l.insertTopup(t)
 }
 
-// LockByOrderID: mutex global WithinTx sudah setara FOR UPDATE untuk seluruh data.
+// LockByOrderID: mutex global WithinTx sudah setara row lock untuk seluruh data.
 func (s *txScope) LockByOrderID(_ context.Context, orderID string) (domain.Topup, error) {
 	if s.closed.Load() {
 		return domain.Topup{}, errTxClosed

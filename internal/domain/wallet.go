@@ -91,7 +91,7 @@ type WalletReader interface {
 // lock langsung lepas dan update saldo tidak lagi terlindungi.
 type WalletRepository interface {
 	WalletReader
-	// LockByIDs mengunci wallet (SELECT ... FOR UPDATE) dalam urutan LockOrder(ids...):
+	// LockByIDs mengunci wallet (SELECT ... FOR NO KEY UPDATE) dalam urutan LockOrder(ids...):
 	// input di-dedupe, hasil terurut sesuai ID. ErrWalletNotFound jika ada ID yang tidak ada.
 	LockByIDs(ctx context.Context, ids ...uuid.UUID) ([]Wallet, error)
 	// UpdateBalance menyimpan saldo absolut hasil Debit/Credit pada wallet yang sudah dikunci.

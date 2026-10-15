@@ -130,12 +130,12 @@ func (s *Service) SimulateTopup(ctx context.Context, in TopupInput) (TopupResult
 		return TopupResult{}, err
 	}
 	err = s.tx.WithinTx(ctx, func(ctx context.Context, r domain.Repos) error {
-		// Wallet dikunci SEBELUM baris topups disisipkan. INSERT topups memeriksa FK wallet_id
-		// dengan FOR KEY SHARE pada baris wallet; bila wallet baru di-FOR UPDATE sesudahnya, dua
-		// tx yang sama-sama memegang KEY SHARE saling menunggu "naik" ke FOR UPDATE → deadlock
-		// (terbukti di Postgres: 20 simulasi serentak → 1 sukses, sisanya 40P01/timeout).
-		// Aman terhadap webhook (topups → wallets): simulasi tidak pernah menunggu lock baris
-		// topups milik tx lain — ia hanya menyisipkan baris baru.
+		// Wallet dikunci SEBELUM baris topups disisipkan (kunci induk sebelum INSERT anak ber-FK).
+		// INSERT topups mengambil FOR KEY SHARE pada baris wallet; dengan lock wallet FOR UPDATE,
+		// urutan sebaliknya deadlock (T1.16: 20 simulasi serentak → 1 sukses). Lapisan pertama
+		// kini LockWalletsByIDs = FOR NO KEY UPDATE (tidak bentrok dengan KEY SHARE); urutan ini
+		// lapisan kedua dan dijaga guard memory errFKLockUpgrade. Aman terhadap webhook
+		// (topups → wallets): simulasi tidak pernah menunggu lock baris topups yang sudah ada.
 		if _, err := r.Wallets.LockByIDs(ctx, t.WalletID); err != nil {
 			return err
 		}

@@ -98,11 +98,12 @@ func (q *Queries) GetTopupForUser(ctx context.Context, arg GetTopupForUserParams
 }
 
 const lockTopupByOrderID = `-- name: LockTopupByOrderID :one
-SELECT id, wallet_id, order_id, amount, status, snap_token, redirect_url, created_at, updated_at, settled_at, source FROM topups WHERE order_id = $1 FOR UPDATE
+SELECT id, wallet_id, order_id, amount, status, snap_token, redirect_url, created_at, updated_at, settled_at, source FROM topups WHERE order_id = $1 FOR NO KEY UPDATE
 `
 
 // Gerbang idempotensi notifikasi: baris dikunci selama status diputuskan (dan saldo di-credit
 // di T1.15) dalam satu tx, sehingga notifikasi ganda untuk order yang sama diproses berurutan.
+// FOR NO KEY UPDATE: konvensi lock baris yang kolom key-nya tidak diubah (lihat LockWalletsByIDs).
 func (q *Queries) LockTopupByOrderID(ctx context.Context, orderID string) (Topup, error) {
 	row := q.db.QueryRow(ctx, lockTopupByOrderID, orderID)
 	var i Topup

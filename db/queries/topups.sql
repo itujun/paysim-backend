@@ -16,8 +16,9 @@ WHERE id = $1 AND status = 'pending';
 
 -- Gerbang idempotensi notifikasi: baris dikunci selama status diputuskan (dan saldo di-credit
 -- di T1.15) dalam satu tx, sehingga notifikasi ganda untuk order yang sama diproses berurutan.
+-- FOR NO KEY UPDATE: konvensi lock baris yang kolom key-nya tidak diubah (lihat LockWalletsByIDs).
 -- name: LockTopupByOrderID :one
-SELECT * FROM topups WHERE order_id = $1 FOR UPDATE;
+SELECT * FROM topups WHERE order_id = $1 FOR NO KEY UPDATE;
 
 -- name: UpdateTopupStatus :execrows
 UPDATE topups SET status = $2, settled_at = $3, updated_at = $4 WHERE id = $1;

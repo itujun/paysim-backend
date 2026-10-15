@@ -160,7 +160,7 @@ func TestHandleTopupNotification_CreditsInactiveOwner(t *testing.T) {
 }
 
 // Midtrans bisa mengirim settlement yang sama berkali-kali secara paralel. Di memory, mutex
-// global WithinTx menyerialkan semuanya; di Postgres yang menjaga adalah FOR UPDATE baris topups
+// global WithinTx menyerialkan semuanya; di Postgres yang menjaga adalah lock baris topups (FOR NO KEY UPDATE)
 // (diverifikasi e2e manual + mutation test di T1.15, otomatis di T1.18).
 func TestHandleTopupNotification_ConcurrentSettlementCreditsOnce(t *testing.T) {
 	e := newTopupEnv()
