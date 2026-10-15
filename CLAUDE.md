@@ -5,6 +5,7 @@ Satu binary menjalankan HTTP API server dan goroutine worker pool secara bersama
 
 ## Referensi Dokumen (Baca Hanya Saat Dibutuhkan)
 
+- **Progres & keputusan antar sesi** (dimuat otomatis): @docs/progress.md — perbarui status task, keputusan + alasan, dan isu terbuka di commit yang sama dengan task yang diselesaikan.
 - PRD & Aturan Bisnis: `@docs/prd-paysim.md`
 - Urutan Task (Fase 0-4): `@docs/tasks-paysim.md`
 - Skema DB, DDL & Locking: `@docs/database-design-paysim.md`
