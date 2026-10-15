@@ -35,7 +35,9 @@ func Logger(log *zap.Logger) gin.HandlerFunc {
 
 		lvl := zapcore.InfoLevel
 		switch {
-		case status >= 500:
+		// 2xx yang membawa c.Error = anomali yang sengaja dibalas sukses (mis. notifikasi gateway
+		// yang bertentangan dengan data kita) — harus berbunyi sama kerasnya dengan 5xx.
+		case status >= 500, status < 400 && len(c.Errors) > 0:
 			lvl = zapcore.ErrorLevel
 		case status >= 400:
 			lvl = zapcore.WarnLevel
