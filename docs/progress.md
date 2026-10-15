@@ -2,7 +2,7 @@
 
 *Jembatan antar sesi. Baca di awal sesi, perbarui di commit yang sama dengan task yang diselesaikan. Ringkas: posisi, keputusan + alasan, isu terbuka. Detail perubahan ada di `git log --grep "T<id>"`.*
 
-**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — T1.6 selesai → berikutnya T1.7 (unit test alur auth)
+**Terakhir diperbarui:** 2026-10-15 · **Posisi:** Fase 1 — modul Auth & RBAC (T1.1–T1.7) selesai → berikutnya T1.8 (domain `Wallet` + `Transaction`)
 
 ## Status Task
 
@@ -31,8 +31,8 @@
 | T1.3 | Login (access + refresh token) — `POST /api/auth/login` + middleware timeout request | ✅ | `6f48cfd` |
 | T1.4 | Refresh token rotation — `POST /api/auth/refresh` | ✅ | `5d0d21a` |
 | T1.5 | Middleware JWT + RBAC (`middleware.Auth`, `RequireRole`) + `GET /api/auth/me` | ✅ | `f9cc73b` |
-| T1.6 | Logout — `POST /api/auth/logout` (sesi ini) + `POST /api/auth/logout-all` (semua perangkat) | ✅ | — |
-| T1.7 | Unit test alur auth | ⏳ | — |
+| T1.6 | Logout — `POST /api/auth/logout` (sesi ini) + `POST /api/auth/logout-all` (semua perangkat) | ✅ | `8deb75b` |
+| T1.7 | Test alur auth: alur lengkap via HTTPS + cookie jar, matriks RBAC, matriks cookie; coverage `usecase/auth` 100% | ✅ | — |
 
 **Rencana auth yang disepakati:** access token JWT HS256 15 menit (`sub`, `role`, `iss`, `aud`, `jti`); refresh token opaque 32 byte acak, disimpan sebagai SHA-256, TTL 7 hari, rotasi dalam satu tx `FOR UPDATE`, reuse token ter-revoke → revoke seluruh family. Password Argon2id (m=19MiB, t=2, p=1, format PHC); API key merchant SHA-256 (perlu lookup via index UNIQUE). Register user/merchant atomik (users + wallets / users + merchants) di repository. Email duplikat → `409 EMAIL_ALREADY_EXISTS` (409 = konflik state, dibedakan lewat `error.code`). Refresh token dikirim via **cookie httpOnly** (`Secure; SameSite=Strict; Path=/api/auth`), access token di JSON body.
 
@@ -80,6 +80,9 @@
 | `logout-all` (tambahan di luar dokumen task) wajib access token, mencabut semua sesi milik user | Berdampak ke perangkat lain → butuh bukti identitas yang tidak bisa dipicu lintas situs (header Bearer) |
 | Logout gagal di server (500/503) → cookie TIDAK dihapus | Sesi di server belum tercabut; menghapus cookie membuat klien tak bisa mengulang sementara salinan curian tetap hidup |
 | Access token tetap berlaku ≤ 15 menit setelah logout/logout-all (terverifikasi e2e) | Konsekuensi JWT stateless. Denylist `jti` di Redis bila perlu pencabutan instan — belum dikerjakan |
+| Package `internal/repository/memory`: implementasi in-memory interface domain (memakai aturan domain yang sama); fake di `usecase/auth` kini pembungkus tipis + hook error | Satu implementasi rotasi untuk semua test (sebelumnya terduplikasi), dipakai ulang untuk test handler wallet. Yang hanya terbukti di Postgres (lock, isolasi) tetap T1.18 |
+| Test alur memakai `httptest.NewTLSServer` + `cookiejar` | Cookie diperlakukan seperti browser (Secure, Path, Max-Age=0), bukan sekadar header yang dicek |
+| `routePolicy` di `rbac_test.go` = kontrak hak akses seluruh API; test membaca `gin.Engine.Routes()` dan gagal bila ada route tanpa kebijakan | Route baru yang lupa `Auth`/`RequireRole` ketahuan saat test (dibuktikan mutation test). **Setiap route baru wajib menambah entri** |
 | Helper error di `internal/handler/http/response` | Format `{ "error": { code, message } }` dipakai handler & middleware dari satu tempat |
 
 ## Isu Terbuka

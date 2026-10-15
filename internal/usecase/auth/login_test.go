@@ -40,10 +40,10 @@ func TestLogin_Success(t *testing.T) {
 		t.Errorf("refresh token = %q exp %v", res.RefreshToken, res.RefreshExpiresAt)
 	}
 
-	if len(e.refresh.tokens) != 1 {
-		t.Fatalf("refresh token tersimpan = %d; want 1", len(e.refresh.tokens))
+	if len(e.refresh.Tokens()) != 1 {
+		t.Fatalf("refresh token tersimpan = %d; want 1", len(e.refresh.Tokens()))
 	}
-	stored := e.refresh.tokens[0]
+	stored := e.refresh.Tokens()[0]
 	if stored.TokenHash != randtoken.Hash(res.RefreshToken) || stored.UserID != u.ID || stored.Revoked {
 		t.Errorf("refresh token tersimpan salah: %+v", stored)
 	}
@@ -63,7 +63,7 @@ func TestLogin_EachLoginStartsNewFamily(t *testing.T) {
 	if err1 != nil || err2 != nil {
 		t.Fatal(err1, err2)
 	}
-	if a.RefreshToken == b.RefreshToken || e.refresh.tokens[0].FamilyID == e.refresh.tokens[1].FamilyID {
+	if a.RefreshToken == b.RefreshToken || e.refresh.Tokens()[0].FamilyID == e.refresh.Tokens()[1].FamilyID {
 		t.Fatal("dua login harus menghasilkan token & family berbeda")
 	}
 }
@@ -76,7 +76,7 @@ func TestLogin_WrongPassword(t *testing.T) {
 	if !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("err = %v", err)
 	}
-	if len(e.refresh.tokens) != 0 {
+	if len(e.refresh.Tokens()) != 0 {
 		t.Fatal("login gagal tidak boleh menerbitkan refresh token")
 	}
 }
@@ -99,7 +99,7 @@ func TestLogin_InactiveAccount(t *testing.T) {
 	e := newEnv(t, Config{})
 	u := registerTestUser(t, e, "budi@mail.com", "rahasia123")
 	u.IsActive = false
-	e.users.users[u.Email] = *u
+	e.users.Update(*u)
 
 	// Password salah → tetap INVALID_CREDENTIALS: status akun tidak bocor ke orang tanpa password.
 	if _, err := e.svc.Login(context.Background(), LoginInput{Email: u.Email, Password: "salah12345"}); !errors.Is(err, ErrInvalidCredentials) {
@@ -108,7 +108,7 @@ func TestLogin_InactiveAccount(t *testing.T) {
 	if _, err := e.svc.Login(context.Background(), LoginInput{Email: u.Email, Password: "rahasia123"}); !errors.Is(err, domain.ErrAccountInactive) {
 		t.Fatalf("password benar: err = %v; want domain.ErrAccountInactive", err)
 	}
-	if len(e.refresh.tokens) != 0 {
+	if len(e.refresh.Tokens()) != 0 {
 		t.Fatal("akun nonaktif tidak boleh mendapat refresh token")
 	}
 }
@@ -159,8 +159,55 @@ func TestCurrentUser(t *testing.T) {
 	}
 
 	u.IsActive = false
-	e.users.users[u.Email] = *u
+	e.users.Update(*u)
 	if _, err := e.svc.CurrentUser(context.Background(), u.ID); !errors.Is(err, domain.ErrAccountInactive) {
 		t.Fatalf("user nonaktif: err = %v", err)
+	}
+}
+
+// Kegagalan infrastruktur harus diteruskan apa adanya (→ 500/503 di handler), tidak pernah
+// tertelan menjadi sukses atau berubah jadi error bisnis seperti INVALID_CREDENTIALS.
+func TestLogin_InfraErrorsPropagate(t *testing.T) {
+	boom := errors.New("infra down")
+	cases := map[string]func(e *testEnv){
+		"lookup user gagal":          func(e *testEnv) { e.users.getErr = boom },
+		"simpan refresh token gagal": func(e *testEnv) { e.refresh.createErr = boom },
+		"tanda tangan JWT gagal":     func(e *testEnv) { e.tokens.err = boom },
+	}
+	for name, breakIt := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, Config{})
+			registerTestUser(t, e, "budi@mail.com", "rahasia123")
+			breakIt(e)
+
+			s, err := e.svc.Login(context.Background(), LoginInput{Email: "budi@mail.com", Password: "rahasia123"})
+			if !errors.Is(err, boom) || s != nil {
+				t.Fatalf("Login = %v, %v; want error infra diteruskan", s, err)
+			}
+		})
+	}
+}
+
+func TestRegisterMerchant_RepositoryErrorPropagates(t *testing.T) {
+	e := newEnv(t, Config{})
+	e.users.err = errors.New("db down")
+	if _, err := e.svc.RegisterMerchant(context.Background(), validMerchantInput()); !errors.Is(err, e.users.err) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// Startup gagal cepat bila dummy hash (perlindungan timing) tidak bisa dibuat.
+func TestNewService_FailsWhenDummyHashFails(t *testing.T) {
+	boom := errors.New("hasher rusak")
+	svc, err := NewService(Deps{Hasher: &fakeHasher{hashErr: boom}}, Config{})
+	if !errors.Is(err, boom) || svc != nil {
+		t.Fatalf("NewService = %v, %v; want error", svc, err)
+	}
+}
+
+func TestValidationError_Message(t *testing.T) {
+	ve := &ValidationError{Field: "password", Message: "terlalu pendek"}
+	if ve.Error() != "password: terlalu pendek" || !errors.Is(ve, ErrValidation) {
+		t.Fatalf("Error() = %q, Is(ErrValidation) = %v", ve.Error(), errors.Is(ve, ErrValidation))
 	}
 }

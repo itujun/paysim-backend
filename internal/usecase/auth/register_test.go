@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/itujun/paysim-backend/internal/domain"
+	"github.com/itujun/paysim-backend/internal/repository/memory"
 	"github.com/itujun/paysim-backend/pkg/randtoken"
 )
 
@@ -16,6 +17,7 @@ type testEnv struct {
 	svc     *Service
 	users   *fakeUserRepo
 	refresh *fakeRefreshRepo
+	tokens  *fakeTokenIssuer
 	hasher  *fakeHasher
 }
 
@@ -29,10 +31,10 @@ const testRefreshTTL = 7 * 24 * time.Hour
 func newEnv(t *testing.T, cfg Config) *testEnv {
 	t.Helper()
 	cfg.RefreshTTL = testRefreshTTL
-	e := &testEnv{users: newFakeUserRepo(), hasher: &fakeHasher{}}
-	e.refresh = &fakeRefreshRepo{users: e.users}
+	e := &testEnv{users: newFakeUserRepo(), hasher: &fakeHasher{}, tokens: &fakeTokenIssuer{exp: testAccessExp}}
+	e.refresh = &fakeRefreshRepo{RefreshTokenRepository: memory.NewRefreshTokenRepository(e.users.UserRepository)}
 	svc, err := NewService(Deps{
-		Users: e.users, RefreshTokens: e.refresh, Hasher: e.hasher, Tokens: fakeTokenIssuer{exp: testAccessExp},
+		Users: e.users, RefreshTokens: e.refresh, Hasher: e.hasher, Tokens: e.tokens,
 	}, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +64,7 @@ func TestRegisterUser_Success(t *testing.T) {
 	if u.Role != domain.RoleUser || u.PasswordHash != "hashed:rahasia123" {
 		t.Errorf("role/hash salah: %+v", u)
 	}
-	if !repo.wallets[u.ID] {
+	if !repo.HasWallet(u.ID) {
 		t.Error("wallet tidak ikut dibuat")
 	}
 }
@@ -103,7 +105,7 @@ func TestRegisterUser_Validation(t *testing.T) {
 			if !errors.As(err, &ve) || !errors.Is(err, ErrValidation) || ve.Field != tc.field {
 				t.Fatalf("err = %v; want ValidationError field %q", err, tc.field)
 			}
-			if len(repo.users) != 0 {
+			if repo.Count() != 0 {
 				t.Fatal("input tidak valid tidak boleh sampai ke repository")
 			}
 		})
@@ -152,7 +154,7 @@ func TestRegisterMerchant_Success(t *testing.T) {
 		t.Errorf("API key tanpa prefix: %q", res.APIKey)
 	}
 	// Yang tersimpan hanya hash; hash harus cocok dengan plaintext yang dikembalikan.
-	stored := repo.merchants[res.Merchant.ID]
+	stored, _ := repo.MerchantOf(res.User.ID)
 	if stored.APIKeyHash != randtoken.Hash(res.APIKey) || strings.Contains(stored.APIKeyHash, res.APIKey) {
 		t.Error("API key hash tidak sesuai / plaintext tersimpan")
 	}
@@ -198,7 +200,7 @@ func TestRegisterMerchant_Validation(t *testing.T) {
 			if !errors.As(err, &ve) || ve.Field != tc.field {
 				t.Fatalf("err = %v; want ValidationError field %q", err, tc.field)
 			}
-			if len(repo.users) != 0 {
+			if repo.Count() != 0 {
 				t.Fatal("input tidak valid tidak boleh sampai ke repository")
 			}
 		})
@@ -226,7 +228,7 @@ func TestRegister_ContextCanceledStopsBeforeSaving(t *testing.T) {
 	if _, err := svc.RegisterMerchant(canceled, validMerchantInput()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("RegisterMerchant err = %v", err)
 	}
-	if len(repo.users) != 0 {
+	if repo.Count() != 0 {
 		t.Fatal("tidak boleh ada user tersimpan")
 	}
 }

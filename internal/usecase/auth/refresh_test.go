@@ -35,7 +35,7 @@ func TestRefresh_RotatesToken(t *testing.T) {
 	if second.RefreshToken == first.RefreshToken || second.AccessToken == "" || second.User.ID != first.User.ID {
 		t.Fatalf("sesi baru tidak valid: %+v", second)
 	}
-	oldTok, newTok := e.refresh.byHash(randtoken.Hash(first.RefreshToken)), e.refresh.byHash(randtoken.Hash(second.RefreshToken))
+	oldTok, newTok := tokenByHash(t, e.refresh, randtoken.Hash(first.RefreshToken)), tokenByHash(t, e.refresh, randtoken.Hash(second.RefreshToken))
 	if !oldTok.Revoked || newTok.Revoked {
 		t.Errorf("lama harus revoked, baru aktif: old=%v new=%v", oldTok.Revoked, newTok.Revoked)
 	}
@@ -58,8 +58,8 @@ func TestRefresh_ChainOfRotations(t *testing.T) {
 		}
 		s = next
 	}
-	if len(e.refresh.tokens) != 6 {
-		t.Fatalf("token tersimpan = %d; want 6 (1 login + 5 rotasi)", len(e.refresh.tokens))
+	if len(e.refresh.Tokens()) != 6 {
+		t.Fatalf("token tersimpan = %d; want 6 (1 login + 5 rotasi)", len(e.refresh.Tokens()))
 	}
 }
 
@@ -121,14 +121,14 @@ func TestRefresh_InvalidToken(t *testing.T) {
 func TestRefresh_InactiveUserRevokesSession(t *testing.T) {
 	e := newEnv(t, Config{})
 	s := loginTestUser(t, e)
-	u := e.users.users["budi@mail.com"]
+	u := e.users.mustGet(t, "budi@mail.com")
 	u.IsActive = false
-	e.users.users[u.Email] = u
+	e.users.Update(u)
 
 	if _, err := e.svc.Refresh(context.Background(), s.RefreshToken); !errors.Is(err, domain.ErrAccountInactive) {
 		t.Fatalf("err = %v; want domain.ErrAccountInactive", err)
 	}
-	for _, tok := range e.refresh.tokens {
+	for _, tok := range e.refresh.Tokens() {
 		if !tok.Revoked {
 			t.Fatal("semua token sesi akun nonaktif harus dicabut, termasuk hasil rotasi")
 		}
@@ -190,9 +190,9 @@ func TestRefresh_NoDBAccessAfterRotateCommit(t *testing.T) {
 func TestRefresh_UsesLatestRole(t *testing.T) {
 	e := newEnv(t, Config{})
 	s := loginTestUser(t, e)
-	u := e.users.users["budi@mail.com"]
+	u := e.users.mustGet(t, "budi@mail.com")
 	u.Role = domain.RoleAdmin
-	e.users.users[u.Email] = u
+	e.users.Update(u)
 
 	next, err := e.svc.Refresh(context.Background(), s.RefreshToken)
 	if err != nil {
@@ -210,9 +210,9 @@ func TestRefresh_ReuseCheckedBeforeInactive(t *testing.T) {
 	if _, err := e.svc.Refresh(context.Background(), s.RefreshToken); err != nil {
 		t.Fatal(err)
 	}
-	u := e.users.users["budi@mail.com"]
+	u := e.users.mustGet(t, "budi@mail.com")
 	u.IsActive = false
-	e.users.users[u.Email] = u
+	e.users.Update(u)
 
 	if _, err := e.svc.Refresh(context.Background(), s.RefreshToken); !errors.Is(err, domain.ErrRefreshTokenReused) {
 		t.Fatalf("err = %v; want ErrRefreshTokenReused", err)
