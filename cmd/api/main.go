@@ -1,0 +1,100 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+
+	"github.com/itujun/paysim-backend/internal/config"
+	httphandler "github.com/itujun/paysim-backend/internal/handler/http"
+	"github.com/itujun/paysim-backend/internal/repository/postgres"
+	"github.com/itujun/paysim-backend/internal/repository/redis"
+	"github.com/itujun/paysim-backend/pkg/logger"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "fatal: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+
+	log, err := logger.New(cfg.App.LogLevel, cfg.App.IsProduction())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = log.Sync() }()
+
+	// Context utama: dibatalkan saat SIGINT/SIGTERM. Worker (Fase 2) ikut terikat ke sini.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := postgres.NewPool(ctx, cfg.Postgres)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	rdb, err := redis.NewClient(ctx, cfg.Redis)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rdb.Close() }()
+
+	if cfg.App.IsProduction() {
+		gin.SetMode(gin.ReleaseMode)
+	}
+	router := httphandler.NewRouter(httphandler.RouterDeps{
+		Logger: log,
+		Health: httphandler.NewHealthHandler(map[string]httphandler.Pinger{
+			"postgres": pool,
+			"redis":    rdb,
+		}),
+	})
+
+	srv := &http.Server{
+		Addr:         fmt.Sprintf(":%d", cfg.HTTP.Port),
+		Handler:      router,
+		ReadTimeout:  cfg.HTTP.ReadTimeout,
+		WriteTimeout: cfg.HTTP.WriteTimeout,
+		IdleTimeout:  cfg.HTTP.IdleTimeout,
+	}
+
+	serverErr := make(chan error, 1)
+	go func() {
+		log.Info("http server started", zap.String("addr", srv.Addr), zap.String("env", cfg.App.Env))
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErr <- err
+		}
+		close(serverErr)
+	}()
+
+	select {
+	case err := <-serverErr:
+		return fmt.Errorf("http server: %w", err)
+	case <-ctx.Done():
+		log.Info("shutdown signal received, draining connections")
+	}
+
+	// Context baru: ctx utama sudah dibatalkan, shutdown butuh tenggat sendiri.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("http server shutdown: %w", err)
+	}
+	log.Info("server stopped gracefully")
+	return nil
+}
