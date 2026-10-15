@@ -19,6 +19,15 @@ type fakeGateway struct {
 	err   error
 	// onCall dijalankan sebelum return (mis. membatalkan ctx request untuk meniru client pergi).
 	onCall func()
+
+	// ParseNotification: mengembalikan notif/parseErr apa adanya (verifikasi signature asli
+	// diuji di external/midtrans).
+	notif    domain.TopupNotification
+	parseErr error
+}
+
+func (g *fakeGateway) ParseNotification([]byte) (domain.TopupNotification, error) {
+	return g.notif, g.parseErr
 }
 
 func (g *fakeGateway) CreatePayment(_ context.Context, req domain.GatewayPaymentRequest) (domain.GatewayPayment, error) {

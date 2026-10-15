@@ -30,3 +30,62 @@ func TestNewTopup(t *testing.T) {
 		}
 	}
 }
+
+func TestTopupApply(t *testing.T) {
+	now := time.Date(2026, 10, 16, 5, 0, 0, 0, time.UTC)
+	settled := now.Add(-time.Hour)
+	for _, tc := range []struct {
+		from, to    TopupStatus
+		wantChanged bool
+		wantErr     error
+	}{
+		// dari pending: hanya status final yang mengubah
+		{TopupPending, TopupPending, false, nil},
+		{TopupPending, TopupSuccess, true, nil},
+		{TopupPending, TopupFailed, true, nil},
+		{TopupPending, TopupExpired, true, nil},
+		// duplikat
+		{TopupSuccess, TopupSuccess, false, nil},
+		{TopupFailed, TopupFailed, false, nil},
+		{TopupExpired, TopupExpired, false, nil},
+		// pending terlambat setelah final
+		{TopupSuccess, TopupPending, false, nil},
+		{TopupFailed, TopupPending, false, nil},
+		// final ↔ final tanpa uang: no-op
+		{TopupFailed, TopupExpired, false, nil},
+		{TopupExpired, TopupFailed, false, nil},
+		// final ↔ final yang melibatkan uang: konflik (wajib rekonsiliasi)
+		{TopupFailed, TopupSuccess, false, ErrTopupStatusConflict},
+		{TopupExpired, TopupSuccess, false, ErrTopupStatusConflict},
+		{TopupSuccess, TopupFailed, false, ErrTopupStatusConflict},
+		{TopupSuccess, TopupExpired, false, ErrTopupStatusConflict},
+	} {
+		t.Run(string(tc.from)+"→"+string(tc.to), func(t *testing.T) {
+			tp := Topup{Status: tc.from, UpdatedAt: settled}
+			if tc.from == TopupSuccess {
+				tp.SettledAt = &settled
+			}
+			before := tp
+			changed, err := tp.Apply(tc.to, now)
+			if changed != tc.wantChanged || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("changed=%v err=%v; want %v %v", changed, err, tc.wantChanged, tc.wantErr)
+			}
+			if !changed {
+				if tp.Status != before.Status || tp.SettledAt != before.SettledAt || !tp.UpdatedAt.Equal(before.UpdatedAt) {
+					t.Errorf("topup berubah walau changed=false: %+v", tp)
+				}
+				return
+			}
+			if tp.Status != tc.to || !tp.UpdatedAt.Equal(now) {
+				t.Errorf("topup = %+v; want status %s updated_at now", tp, tc.to)
+			}
+			if (tp.SettledAt != nil) != (tc.to == TopupSuccess) || (tp.SettledAt != nil && !tp.SettledAt.Equal(now)) {
+				t.Errorf("SettledAt = %v; want terisi now ⇔ success", tp.SettledAt)
+			}
+		})
+	}
+
+	if _, err := (&Topup{Status: TopupPending}).Apply("paid", now); err == nil {
+		t.Error("status tidak dikenal diterima")
+	}
+}

@@ -13,16 +13,26 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/itujun/paysim-backend/internal/domain"
+	"github.com/itujun/paysim-backend/internal/external/midtrans"
 	"github.com/itujun/paysim-backend/internal/handler/http/response"
 )
 
 const topupPath = "/api/wallet/topup"
 
-// stubGateway menggantikan Midtrans di test HTTP; err != nil → semua panggilan gagal.
+// testServerKey: server key palsu untuk menandatangani notifikasi di test.
+const testServerKey = "SB-Mid-server-handler-test"
+
+// stubGateway menggantikan panggilan HTTP ke Midtrans; err != nil → CreatePayment gagal.
+// ParseNotification memakai parser Midtrans ASLI (signature SHA512 sungguhan) dengan
+// testServerKey, sehingga test webhook menguji verifikasi yang sama dengan production.
 type stubGateway struct {
 	mu    sync.Mutex
 	err   error
 	calls int
+}
+
+func (g *stubGateway) ParseNotification(body []byte) (domain.TopupNotification, error) {
+	return midtrans.New(midtrans.Config{ServerKey: testServerKey}).ParseNotification(body)
 }
 
 func (g *stubGateway) CreatePayment(_ context.Context, req domain.GatewayPaymentRequest) (domain.GatewayPayment, error) {

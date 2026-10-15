@@ -96,9 +96,10 @@ func run() error {
 			"postgres": pool,
 			"redis":    rdb,
 		}),
-		Auth:   httphandler.NewAuthHandler(authSvc, httphandler.CookieConfig{Secure: cfg.App.SecureCookies()}),
-		Wallet: httphandler.NewWalletHandler(walletSvc),
-		Tokens: tokens, // instance yang sama dengan penerbit → secret/issuer/TTL pasti konsisten
+		Auth:    httphandler.NewAuthHandler(authSvc, httphandler.CookieConfig{Secure: cfg.App.SecureCookies()}),
+		Wallet:  httphandler.NewWalletHandler(walletSvc),
+		Webhook: httphandler.NewWebhookHandler(walletSvc),
+		Tokens:  tokens, // instance yang sama dengan penerbit → secret/issuer/TTL pasti konsisten
 	})
 
 	srv := &http.Server{

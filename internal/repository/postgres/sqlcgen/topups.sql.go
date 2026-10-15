@@ -62,6 +62,30 @@ func (q *Queries) CreateTopup(ctx context.Context, arg CreateTopupParams) error 
 	return err
 }
 
+const lockTopupByOrderID = `-- name: LockTopupByOrderID :one
+SELECT id, wallet_id, order_id, amount, status, snap_token, redirect_url, created_at, updated_at, settled_at FROM topups WHERE order_id = $1 FOR UPDATE
+`
+
+// Gerbang idempotensi notifikasi: baris dikunci selama status diputuskan (dan saldo di-credit
+// di T1.15) dalam satu tx, sehingga notifikasi ganda untuk order yang sama diproses berurutan.
+func (q *Queries) LockTopupByOrderID(ctx context.Context, orderID string) (Topup, error) {
+	row := q.db.QueryRow(ctx, lockTopupByOrderID, orderID)
+	var i Topup
+	err := row.Scan(
+		&i.ID,
+		&i.WalletID,
+		&i.OrderID,
+		&i.Amount,
+		&i.Status,
+		&i.SnapToken,
+		&i.RedirectUrl,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SettledAt,
+	)
+	return i, err
+}
+
 const markTopupFailed = `-- name: MarkTopupFailed :execrows
 UPDATE topups SET status = 'failed', updated_at = now()
 WHERE id = $1 AND status = 'pending'
@@ -69,6 +93,30 @@ WHERE id = $1 AND status = 'pending'
 
 func (q *Queries) MarkTopupFailed(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, markTopupFailed, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateTopupStatus = `-- name: UpdateTopupStatus :execrows
+UPDATE topups SET status = $2, settled_at = $3, updated_at = $4 WHERE id = $1
+`
+
+type UpdateTopupStatusParams struct {
+	ID        uuid.UUID
+	Status    string
+	SettledAt *time.Time
+	UpdatedAt time.Time
+}
+
+func (q *Queries) UpdateTopupStatus(ctx context.Context, arg UpdateTopupStatusParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateTopupStatus,
+		arg.ID,
+		arg.Status,
+		arg.SettledAt,
+		arg.UpdatedAt,
+	)
 	if err != nil {
 		return 0, err
 	}

@@ -41,6 +41,10 @@ const (
 
 	// 502: server PaySim sehat, payment gateway hulu (Midtrans) yang gagal.
 	CodePaymentGatewayError = "PAYMENT_GATEWAY_ERROR"
+
+	// Webhook gateway.
+	CodeInvalidSignature = "INVALID_SIGNATURE"
+	CodeTopupNotFound    = "TOPUP_NOT_FOUND"
 )
 
 // StatusClientClosedRequest (499, konvensi nginx): client memutus koneksi sebelum

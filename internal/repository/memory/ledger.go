@@ -53,18 +53,18 @@ func (l *Ledger) WithinTx(ctx context.Context, fn func(ctx context.Context, r do
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	snapWallets, snapEntries := maps.Clone(l.wallets), len(l.entries)
+	snapWallets, snapEntries, snapTopups := maps.Clone(l.wallets), len(l.entries), maps.Clone(l.topups)
 	s := &txScope{l: l}
 	committed := false
 	// defer (bukan cek setelah fn) agar panic di fn juga me-rollback; panic tetap diteruskan.
 	defer func() {
 		s.closed.Store(true)
 		if !committed {
-			l.wallets, l.entries = snapWallets, l.entries[:snapEntries]
+			l.wallets, l.entries, l.topups = snapWallets, l.entries[:snapEntries], snapTopups
 		}
 	}()
 
-	if err := fn(ctx, domain.Repos{Wallets: s, Transactions: s}); err != nil {
+	if err := fn(ctx, domain.Repos{Wallets: s, Transactions: s, Topups: s}); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil { // setara COMMIT pgx yang gagal karena ctx batal
@@ -101,8 +101,9 @@ type txScope struct {
 }
 
 var (
-	_ domain.WalletRepository      = (*txScope)(nil)
-	_ domain.TransactionRepository = (*txScope)(nil)
+	_ domain.WalletRepository            = (*txScope)(nil)
+	_ domain.TransactionRepository       = (*txScope)(nil)
+	_ domain.TopupNotificationRepository = (*txScope)(nil)
 )
 
 func (s *txScope) GetByUserID(_ context.Context, userID uuid.UUID) (domain.Wallet, error) {

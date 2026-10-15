@@ -36,6 +36,7 @@ var routePolicy = map[string]access{
 	"POST /api/auth/login":             public,
 	"POST /api/auth/refresh":           public, // diautentikasi oleh cookie refresh, bukan access token
 	"POST /api/auth/logout":            public, // idem; harus bisa walau access token kedaluwarsa
+	"POST /api/webhooks/midtrans":      public, // diautentikasi signature_key Midtrans, bukan access token
 	"GET /api/auth/me":                 authenticated,
 	"POST /api/auth/logout-all":        authenticated,
 	"GET /api/wallet/balance":          {roles: []domain.Role{domain.RoleUser}},

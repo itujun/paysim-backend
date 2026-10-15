@@ -19,6 +19,7 @@ type RouterDeps struct {
 	Health         *HealthHandler
 	Auth           *AuthHandler
 	Wallet         *WalletHandler
+	Webhook        *WebhookHandler
 	Tokens         middleware.TokenVerifier
 }
 
@@ -56,6 +57,12 @@ func NewRouter(d RouterDeps) *gin.Engine {
 		authGroup.POST("/login", d.Auth.Login)
 		authGroup.POST("/refresh", d.Auth.Refresh)
 		authGroup.POST("/logout", d.Auth.Logout)
+	}
+
+	// Webhook dari pihak ketiga: tanpa access token, diautentikasi signature di payload.
+	webhooks := api.Group("/webhooks")
+	{
+		webhooks.POST("/midtrans", d.Webhook.Midtrans)
 	}
 
 	// Semua route di bawah grup ini wajib access token valid. Route per role ditambahkan

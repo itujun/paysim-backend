@@ -7,6 +7,7 @@ import "context"
 type Repos struct {
 	Wallets      WalletRepository
 	Transactions TransactionRepository
+	Topups       TopupNotificationRepository
 }
 
 // TxManager menjalankan fn di dalam satu transaksi DB: COMMIT jika fn mengembalikan nil,

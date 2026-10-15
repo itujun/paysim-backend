@@ -27,6 +27,7 @@ func (m *TxManager) WithinTx(ctx context.Context, fn func(ctx context.Context, r
 		return fn(ctx, domain.Repos{
 			Wallets:      walletTxRepo{WalletReader{q: q}},
 			Transactions: transactionTxRepo{q: q},
+			Topups:       topupTxRepo{q: q},
 		})
 	})
 }

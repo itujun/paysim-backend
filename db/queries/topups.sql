@@ -13,3 +13,11 @@ WHERE id = @id AND status = 'pending';
 -- name: MarkTopupFailed :execrows
 UPDATE topups SET status = 'failed', updated_at = now()
 WHERE id = $1 AND status = 'pending';
+
+-- Gerbang idempotensi notifikasi: baris dikunci selama status diputuskan (dan saldo di-credit
+-- di T1.15) dalam satu tx, sehingga notifikasi ganda untuk order yang sama diproses berurutan.
+-- name: LockTopupByOrderID :one
+SELECT * FROM topups WHERE order_id = $1 FOR UPDATE;
+
+-- name: UpdateTopupStatus :execrows
+UPDATE topups SET status = $2, settled_at = $3, updated_at = $4 WHERE id = $1;

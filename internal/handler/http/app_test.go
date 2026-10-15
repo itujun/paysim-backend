@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/itujun/paysim-backend/internal/repository/memory"
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
@@ -29,6 +30,7 @@ type testApp struct {
 	refresh *memory.RefreshTokenRepository
 	tokens  *accesstoken.Manager
 	gateway *stubGateway // pengganti Midtrans; satu-satunya I/O eksternal
+	logs    *observer.ObservedLogs
 }
 
 func newTestApp(t *testing.T) *testApp {
@@ -41,6 +43,8 @@ func newTestApp(t *testing.T) *testApp {
 	hasher := password.NewHasher(password.Params{Memory: 64, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32}, 0)
 
 	gateway := &stubGateway{}
+	logCore, logs := observer.New(zap.DebugLevel)
+	walletSvc := wallet.NewService(wallet.Deps{Wallets: ledger, Tx: ledger, Topups: ledger.Topups(), Gateway: gateway})
 
 	svc, err := auth.NewService(auth.Deps{Users: users, RefreshTokens: refresh, Hasher: hasher, Tokens: tokens},
 		auth.Config{RefreshTTL: 7 * 24 * time.Hour})
@@ -49,15 +53,14 @@ func newTestApp(t *testing.T) *testApp {
 	}
 	return &testApp{
 		router: NewRouter(RouterDeps{
-			Logger: zap.NewNop(),
-			Health: NewHealthHandler(nil),
-			Auth:   NewAuthHandler(svc, CookieConfig{Secure: true}),
-			Wallet: NewWalletHandler(wallet.NewService(wallet.Deps{
-				Wallets: ledger, Tx: ledger, Topups: ledger.Topups(), Gateway: gateway,
-			})),
-			Tokens: tokens,
+			Logger:  zap.New(logCore),
+			Health:  NewHealthHandler(nil),
+			Auth:    NewAuthHandler(svc, CookieConfig{Secure: true}),
+			Wallet:  NewWalletHandler(walletSvc),
+			Webhook: NewWebhookHandler(walletSvc),
+			Tokens:  tokens,
 		}),
-		users: users, ledger: ledger, refresh: refresh, tokens: tokens, gateway: gateway,
+		users: users, ledger: ledger, refresh: refresh, tokens: tokens, gateway: gateway, logs: logs,
 	}
 }
 

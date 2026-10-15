@@ -58,3 +58,56 @@ func (r TopupRepository) MarkFailed(ctx context.Context, id uuid.UUID) error {
 	}
 	return nil
 }
+
+// topupTxRepo sengaja tidak diekspor: hanya dibuat TxManager dengan q yang terikat ke tx,
+// sehingga lock baris top-up tidak bisa diambil di luar transaksi.
+type topupTxRepo struct {
+	q *sqlcgen.Queries
+}
+
+var _ domain.TopupNotificationRepository = topupTxRepo{}
+
+func (r topupTxRepo) LockByOrderID(ctx context.Context, orderID string) (domain.Topup, error) {
+	row, err := r.q.LockTopupByOrderID(ctx, orderID)
+	if err != nil {
+		return domain.Topup{}, fmt.Errorf("postgres: lock topup %q: %w", orderID, notFound(err))
+	}
+	return toDomainTopup(row)
+}
+
+func (r topupTxRepo) UpdateStatus(ctx context.Context, t domain.Topup) error {
+	n, err := r.q.UpdateTopupStatus(ctx, sqlcgen.UpdateTopupStatusParams{
+		ID: t.ID, Status: string(t.Status), SettledAt: t.SettledAt, UpdatedAt: t.UpdatedAt,
+	})
+	if err != nil {
+		return fmt.Errorf("postgres: update topup status: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("postgres: update topup status %s: %w", t.ID, domain.ErrNotFound)
+	}
+	return nil
+}
+
+func toDomainTopup(r sqlcgen.Topup) (domain.Topup, error) {
+	amount, err := toMoney(r.Amount)
+	if err != nil {
+		return domain.Topup{}, fmt.Errorf("postgres: topup %s amount: %w", r.ID, err)
+	}
+	t := domain.Topup{
+		ID:        r.ID,
+		WalletID:  r.WalletID,
+		OrderID:   r.OrderID,
+		Amount:    amount,
+		Status:    domain.TopupStatus(r.Status),
+		CreatedAt: r.CreatedAt,
+		UpdatedAt: r.UpdatedAt,
+		SettledAt: r.SettledAt,
+	}
+	if r.SnapToken.Valid {
+		t.SnapToken = &r.SnapToken.String
+	}
+	if r.RedirectUrl.Valid {
+		t.RedirectURL = &r.RedirectUrl.String
+	}
+	return t, nil
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -64,6 +65,38 @@ func NewTopup(walletID uuid.UUID, amount Money, now time.Time) (Topup, error) {
 	}, nil
 }
 
+var (
+	// ErrTopupStatusConflict: gateway melaporkan status final yang bertentangan dengan status
+	// final kita, dan salah satunya success (mis. settlement untuk top-up yang sudah failed
+	// karena timeout Snap). Uang & saldo tidak sinkron → wajib direkonsiliasi manual.
+	ErrTopupStatusConflict = errors.New("domain: status top-up dari gateway bertentangan dengan status tersimpan")
+	// ErrTopupAmountMismatch: nominal notifikasi gateway ≠ nominal top-up tersimpan.
+	ErrTopupAmountMismatch = errors.New("domain: nominal notifikasi tidak sama dengan nominal top-up")
+)
+
+// Apply menerapkan status final dari gateway. changed=false berarti tidak ada yang perlu
+// disimpan: notifikasi pending, duplikat (status sama), atau terlambat setelah status final
+// lain yang tidak melibatkan uang (mis. expire setelah failed). Hanya transisi dari pending
+// yang mengubah top-up; success mengisi SettledAt (pasangan CHECK chk_topups_settled_at).
+func (t *Topup) Apply(to TopupStatus, now time.Time) (changed bool, err error) {
+	switch {
+	case to == TopupPending || to == t.Status:
+		return false, nil
+	case !slices.Contains(TopupStatuses(), to):
+		return false, fmt.Errorf("domain: status top-up %q tidak valid", to)
+	case t.Status != TopupPending:
+		if t.Status == TopupSuccess || to == TopupSuccess {
+			return false, fmt.Errorf("%w: tersimpan %s, gateway %s", ErrTopupStatusConflict, t.Status, to)
+		}
+		return false, nil
+	}
+	t.Status, t.UpdatedAt = to, now
+	if to == TopupSuccess {
+		t.SettledAt = &now
+	}
+	return true, nil
+}
+
 // TopupRepository: operasi top-up di luar transaksi saldo. Setiap method satu statement
 // atomik; transisi status bersyarat (WHERE status = 'pending') sehingga aman terhadap
 // notifikasi webhook yang datang bersamaan. Credit wallet (T1.15) lewat TxManager.
@@ -95,9 +128,40 @@ type GatewayPayment struct {
 	RedirectURL string // halaman pembayaran hosted gateway
 }
 
+// TopupNotificationRepository hanya tersedia lewat Repos di dalam TxManager.WithinTx:
+// baris top-up dikunci selama status diputuskan, sehingga dua notifikasi bersamaan untuk
+// order yang sama diproses berurutan (gerbang idempotensi credit).
+type TopupNotificationRepository interface {
+	// LockByOrderID mengunci top-up (SELECT ... FOR UPDATE). ErrNotFound jika tidak ada.
+	LockByOrderID(ctx context.Context, orderID string) (Topup, error)
+	// UpdateStatus menyimpan Status, SettledAt, dan UpdatedAt hasil Apply.
+	UpdateStatus(ctx context.Context, t Topup) error
+}
+
+var (
+	// ErrInvalidSignature: signature notifikasi tidak cocok — bukan dari gateway (atau dirusak).
+	ErrInvalidSignature = errors.New("domain: signature notifikasi tidak valid")
+	// ErrInvalidNotification: payload notifikasi tidak bisa dibaca / field wajib kosong.
+	ErrInvalidNotification = errors.New("domain: payload notifikasi tidak valid")
+)
+
+// TopupNotification adalah notifikasi gateway yang sudah terverifikasi signature-nya.
+type TopupNotification struct {
+	OrderID string
+	Amount  Money
+	// Status hasil pemetaan status gateway; "" = status yang tidak relevan untuk top-up
+	// (mis. refund/chargeback) — diabaikan tetapi dicatat.
+	Status        TopupStatus
+	GatewayStatus string // status mentah gateway, untuk log/rekonsiliasi
+}
+
 // TopupGateway adalah payment gateway eksternal. Implementasi wajib membatasi waktu panggilan
 // dan membungkus kegagalan gateway dengan ErrGatewayUnavailable; error dari ctx pemanggil
 // (Canceled/DeadlineExceeded) diteruskan apa adanya.
+//
+// ParseNotification memverifikasi signature body notifikasi SEBELUM membaca isinya lebih jauh:
+// ErrInvalidSignature / ErrInvalidNotification bila gagal.
 type TopupGateway interface {
 	CreatePayment(ctx context.Context, req GatewayPaymentRequest) (GatewayPayment, error)
+	ParseNotification(body []byte) (TopupNotification, error)
 }

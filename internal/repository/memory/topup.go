@@ -98,3 +98,33 @@ func (r TopupRepository) All() []domain.Topup {
 	slices.SortFunc(out, func(a, b domain.Topup) int { return bytes.Compare(a.ID[:], b.ID[:]) })
 	return out
 }
+
+// LockByOrderID: mutex global WithinTx sudah setara FOR UPDATE untuk seluruh data.
+func (s *txScope) LockByOrderID(_ context.Context, orderID string) (domain.Topup, error) {
+	if s.closed.Load() {
+		return domain.Topup{}, errTxClosed
+	}
+	for _, t := range s.l.topups {
+		if t.OrderID == orderID {
+			return t, nil
+		}
+	}
+	return domain.Topup{}, fmt.Errorf("memory: topup %q: %w", orderID, domain.ErrNotFound)
+}
+
+// UpdateStatus meniru CHECK status & chk_topups_settled_at.
+func (s *txScope) UpdateStatus(_ context.Context, t domain.Topup) error {
+	if s.closed.Load() {
+		return errTxClosed
+	}
+	cur, ok := s.l.topups[t.ID]
+	if !ok {
+		return fmt.Errorf("memory: topup %s: %w", t.ID, domain.ErrNotFound)
+	}
+	if !slices.Contains(domain.TopupStatuses(), t.Status) || (t.Status == domain.TopupSuccess) != (t.SettledAt != nil) {
+		return fmt.Errorf("%w: status=%s settled_at=%v", errTopupCheck, t.Status, t.SettledAt)
+	}
+	cur.Status, cur.SettledAt, cur.UpdatedAt = t.Status, t.SettledAt, t.UpdatedAt
+	s.l.topups[t.ID] = cur
+	return nil
+}
