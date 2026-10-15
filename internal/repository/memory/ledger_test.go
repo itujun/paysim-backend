@@ -1,6 +1,7 @@
 package memory_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/google/uuid"
@@ -22,6 +23,45 @@ func TestLedger_WalletContract(t *testing.T) {
 			LedgerOf: func(_ *testing.T, walletID uuid.UUID) []domain.Transaction {
 				return l.EntriesOf(walletID)
 			},
+			SetOwnerActive: func(_ *testing.T, w domain.Wallet, active bool) {
+				l.SetOwnerActive(w.UserID, active)
+			},
 		}
 	})
+}
+
+// Guard khusus memory (Postgres tidak menolak, tapi bisa deadlock): mengunci wallet baru ber-ID
+// lebih kecil setelah wallet lain terkunci di tx yang sama melanggar urutan kanonik.
+func TestLedger_RejectsOutOfOrderLocking(t *testing.T) {
+	l := memory.NewLedger()
+	ws := domain.LockOrder(l.AddWallet(uuid.Must(uuid.NewV7()), 1).ID, l.AddWallet(uuid.Must(uuid.NewV7()), 1).ID)
+	small, big := ws[0], ws[1]
+	ctx := context.Background()
+
+	lockSeq := func(seq ...uuid.UUID) error {
+		return l.WithinTx(ctx, func(ctx context.Context, r domain.Repos) error {
+			for _, id := range seq {
+				if _, err := r.Wallets.LockByIDs(ctx, id); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	if err := lockSeq(big, small); err == nil {
+		t.Fatal("lock besar → kecil diterima; want error urutan lock")
+	}
+	for _, seq := range [][]uuid.UUID{{small, big}, {small, small, big, big}, {big, big}} {
+		if err := lockSeq(seq...); err != nil {
+			t.Errorf("lock %v: %v; want nil (urutan naik / re-lock baris sama sah)", seq, err)
+		}
+	}
+	// Satu panggilan dengan input terbalik tetap sah: LockByIDs mengurutkan sendiri.
+	err := l.WithinTx(ctx, func(ctx context.Context, r domain.Repos) error {
+		_, err := r.Wallets.LockByIDs(ctx, big, small)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }

@@ -32,6 +32,12 @@ const (
 	CodeTokenExpired       = "TOKEN_EXPIRED"
 	CodeTokenReused        = "TOKEN_REUSED"
 	CodeAccessTokenExpired = "ACCESS_TOKEN_EXPIRED"
+
+	// Wallet. Tujuan tidak ada & tujuan nonaktif sengaja satu kode (anti-enumerasi).
+	CodeRecipientNotFound    = "RECIPIENT_NOT_FOUND"
+	CodeSelfTransfer         = "SELF_TRANSFER"
+	CodeInsufficientBalance  = "INSUFFICIENT_BALANCE"
+	CodeBalanceLimitExceeded = "BALANCE_LIMIT_EXCEEDED"
 )
 
 // StatusClientClosedRequest (499, konvensi nginx): client memutus koneksi sebelum

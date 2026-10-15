@@ -13,11 +13,14 @@ import (
 // Wallet adalah dompet milik User ber-role user (1:1). Saldo hanya boleh diubah lewat
 // Debit/Credit di dalam TxManager.WithinTx, setelah baris wallet dikunci (LockByIDs).
 type Wallet struct {
-	ID        uuid.UUID
-	UserID    uuid.UUID
-	Balance   Money
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID      uuid.UUID
+	UserID  uuid.UUID
+	Balance Money
+	// OwnerActive = users.is_active pemilik, dibaca di query yang sama dengan wallet (termasuk
+	// LockByIDs), sehingga status akun & saldo berasal dari satu snapshot tanpa query tambahan.
+	OwnerActive bool
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 var (

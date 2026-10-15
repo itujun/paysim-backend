@@ -49,7 +49,7 @@ func newTestApp(t *testing.T) *testApp {
 			Logger: zap.NewNop(),
 			Health: NewHealthHandler(nil),
 			Auth:   NewAuthHandler(svc, CookieConfig{Secure: true}),
-			Wallet: NewWalletHandler(wallet.NewService(wallet.Deps{Wallets: ledger})),
+			Wallet: NewWalletHandler(wallet.NewService(wallet.Deps{Wallets: ledger, Tx: ledger})),
 			Tokens: tokens,
 		}),
 		users: users, ledger: ledger, refresh: refresh, tokens: tokens,

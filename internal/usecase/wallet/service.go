@@ -18,14 +18,16 @@ var ErrWalletMissing = errors.New("wallet: user tidak punya wallet (inkonsistens
 
 type Deps struct {
 	Wallets domain.WalletReader
+	Tx      domain.TxManager
 }
 
 type Service struct {
 	wallets domain.WalletReader
+	tx      domain.TxManager
 }
 
 func NewService(d Deps) *Service {
-	return &Service{wallets: d.Wallets}
+	return &Service{wallets: d.Wallets, tx: d.Tx}
 }
 
 // GetBalance membaca saldo langsung dari DB (tanpa cache) agar selalu real-time setelah

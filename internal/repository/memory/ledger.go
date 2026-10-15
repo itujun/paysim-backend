@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +21,10 @@ import (
 // Mutex global menggantikan FOR UPDATE: satu WithinTx berjalan eksklusif terhadap seluruh
 // data (lebih ketat dari Postgres yang hanya mengunci baris terkait), dan GetByUserID di luar
 // transaksi menunggu tx yang sedang berjalan. Rollback = mengembalikan snapshot.
+//
+// Karena mutex global tidak bisa deadlock, urutan lock diperiksa eksplisit: di dalam satu tx,
+// LockByIDs yang mengunci wallet BARU ber-ID ≤ wallet yang sudah dikunci ditolak
+// (errLockOrder) — di Postgres pola itu berpotensi deadlock dengan tx berlawanan arah.
 type Ledger struct {
 	mu      sync.Mutex
 	wallets map[uuid.UUID]domain.Wallet
@@ -33,6 +38,7 @@ var (
 	errTxClosed        = errors.New("memory: transaksi sudah selesai")
 	errNegativeBalance = errors.New("memory: melanggar CHECK (balance >= 0)")
 	errWalletFK        = errors.New("memory: melanggar FK transactions.wallet_id")
+	errLockOrder       = errors.New("memory: lock wallet di luar urutan kanonik (potensi deadlock di Postgres)")
 )
 
 func NewLedger() *Ledger {
@@ -89,6 +95,8 @@ func (l *Ledger) walletOf(userID uuid.UUID) (domain.Wallet, error) {
 type txScope struct {
 	l      *Ledger
 	closed atomic.Bool
+	locked map[uuid.UUID]bool // wallet yang sudah dikunci tx ini
+	maxID  uuid.UUID          // ID terbesar yang sudah dikunci (urutan LockOrder)
 }
 
 var (
@@ -115,6 +123,18 @@ func (s *txScope) LockByIDs(_ context.Context, ids ...uuid.UUID) ([]domain.Walle
 			return nil, domain.ErrWalletNotFound
 		}
 		out = append(out, w)
+	}
+	for _, id := range ids {
+		if s.locked[id] {
+			continue // FOR UPDATE ulang pada baris yang sama tidak menunggu
+		}
+		if len(s.locked) > 0 && bytes.Compare(id[:], s.maxID[:]) <= 0 {
+			return nil, fmt.Errorf("%w: %s setelah %s", errLockOrder, id, s.maxID)
+		}
+		if s.locked == nil {
+			s.locked = map[uuid.UUID]bool{}
+		}
+		s.locked[id], s.maxID = true, id
 	}
 	return out, nil
 }
@@ -161,9 +181,19 @@ func (l *Ledger) AddWallet(userID uuid.UUID, balance domain.Money) domain.Wallet
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	w := domain.Wallet{ID: uuid.Must(uuid.NewV7()), UserID: userID, Balance: balance, CreatedAt: now, UpdatedAt: now}
+	w := domain.Wallet{ID: uuid.Must(uuid.NewV7()), UserID: userID, Balance: balance, OwnerActive: true, CreatedAt: now, UpdatedAt: now}
 	l.wallets[w.ID] = w
 	return w
+}
+
+// SetOwnerActive meniru UPDATE users.is_active pemilik wallet (no-op jika user tak punya wallet).
+func (l *Ledger) SetOwnerActive(userID uuid.UUID, active bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if w, err := l.walletOf(userID); err == nil {
+		w.OwnerActive = active
+		l.wallets[w.ID] = w
+	}
 }
 
 // EntriesOf mengembalikan entri ledger milik wallet, urut sesuai insert.

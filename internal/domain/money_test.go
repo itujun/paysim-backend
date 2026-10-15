@@ -95,3 +95,43 @@ func TestRoleValid(t *testing.T) {
 		t.Error("role di luar CHECK constraint harus tidak valid")
 	}
 }
+
+func TestMoneyUnmarshalJSON(t *testing.T) {
+	valid := []struct {
+		in   string
+		want Money
+	}{
+		{`"150000.05"`, 15000005},
+		{`"0"`, 0},     // format sah; aturan "> 0" milik usecase
+		{`"-5"`, -500}, // idem, tanda ditolak di usecase
+		{`"9999999999999999.99"`, MaxMoney},
+		{`"10"`, 1000}, // escape JSON diurai dulu, bukan dibaca mentah
+	}
+	for _, c := range valid {
+		var got struct{ A Money }
+		if err := json.Unmarshal([]byte(`{"A":`+c.in+`}`), &got); err != nil || got.A != c.want {
+			t.Errorf("Unmarshal(%s) = %d, %v; want %d", c.in, got.A, err, c.want)
+		}
+	}
+
+	invalid := []string{
+		`150000.05`,              // number JSON: presisi float64 sudah rusak
+		`15000`,                  // number bulat pun ditolak — satu bentuk saja
+		`null`,                   // tidak boleh diam-diam jadi 0
+		`"1e3"`,                  // eksponen
+		`"0.001"`,                // > 2 digit desimal
+		`"10000000000000000.00"`, // > MaxMoney (17 digit bulat)
+		`"99999999999999999999"`, // overflow int64
+		`""`, `" 5"`, `"1,000"`, `"+5"`, `true`, `{}`, `["5"]`,
+	}
+	for _, in := range invalid {
+		got := struct{ A Money }{A: 777}
+		err := json.Unmarshal([]byte(`{"A":`+in+`}`), &got)
+		if !errors.Is(err, ErrInvalidMoney) {
+			t.Errorf("Unmarshal(%s) err = %v; want ErrInvalidMoney", in, err)
+		}
+		if got.A != 777 {
+			t.Errorf("Unmarshal(%s) mengubah nilai jadi %d meski gagal", in, got.A)
+		}
+	}
+}

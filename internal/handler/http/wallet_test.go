@@ -47,14 +47,14 @@ func getBalance(t *testing.T, h http.Handler, token string) *httptest.ResponseRe
 	return w
 }
 
-// balanceBody: field mentah (any) agar TIPE JSON ikut diuji — balance wajib string, bukan number.
-type balanceBody struct {
+// dataBody: field mentah (any) agar TIPE JSON ikut diuji — balance wajib string, bukan number.
+type dataBody struct {
 	Data map[string]any `json:"data"`
 }
 
-func decodeBalance(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
+func decodeData(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 	t.Helper()
-	var b balanceBody
+	var b dataBody
 	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil || b.Data == nil {
 		t.Fatalf("body bukan envelope {data}: %s", w.Body)
 	}
@@ -95,7 +95,7 @@ func TestBalanceHandler_Success(t *testing.T) {
 	if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
 		t.Errorf("Cache-Control = %q, want no-store", cc)
 	}
-	d := decodeBalance(t, w)
+	d := decodeData(t, w)
 	if d["wallet_id"] != w0.ID.String() || d["balance"] != "0.00" || d["currency"] != "IDR" {
 		t.Errorf("data = %v", d)
 	}
@@ -111,12 +111,12 @@ func TestBalanceHandler_ReflectsLedgerChanges(t *testing.T) {
 	wallet, _ := app.ledger.GetByUserID(context.Background(), u.ID)
 
 	mutateWallet(t, app, wallet.ID, func(w *domain.Wallet) error { return w.Credit(150_000_00) })
-	if got := decodeBalance(t, getBalance(t, app.router, tok))["balance"]; got != "150000.00" {
+	if got := decodeData(t, getBalance(t, app.router, tok))["balance"]; got != "150000.00" {
 		t.Fatalf("balance setelah credit = %v, want \"150000.00\"", got)
 	}
 
 	mutateWallet(t, app, wallet.ID, func(w *domain.Wallet) error { return w.Debit(49_999_95) })
-	if got := decodeBalance(t, getBalance(t, app.router, tok))["balance"]; got != "100000.05" {
+	if got := decodeData(t, getBalance(t, app.router, tok))["balance"]; got != "100000.05" {
 		t.Fatalf("balance setelah debit = %v, want \"100000.05\"", got)
 	}
 }
@@ -134,10 +134,10 @@ func TestBalanceHandler_OwnWalletOnly(t *testing.T) {
 	w := httptest.NewRecorder()
 	app.router.ServeHTTP(w, req)
 
-	if got := decodeBalance(t, w)["wallet_id"]; got == budiWallet.ID.String() {
+	if got := decodeData(t, w)["wallet_id"]; got == budiWallet.ID.String() {
 		t.Fatal("ani mendapat wallet budi (IDOR)")
 	}
-	if got := decodeBalance(t, getBalance(t, app.router, budiTok))["wallet_id"]; got != budiWallet.ID.String() {
+	if got := decodeData(t, getBalance(t, app.router, budiTok))["wallet_id"]; got != budiWallet.ID.String() {
 		t.Errorf("wallet_id budi = %v, want %s", got, budiWallet.ID)
 	}
 }

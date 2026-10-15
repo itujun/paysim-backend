@@ -23,6 +23,8 @@ type WalletFixture struct {
 	SeedWallet func(t *testing.T, balance domain.Money) domain.Wallet
 	// LedgerOf mengembalikan entri ledger milik wallet, urut sesuai insert.
 	LedgerOf func(t *testing.T, walletID uuid.UUID) []domain.Transaction
+	// SetOwnerActive mengubah users.is_active pemilik wallet.
+	SetOwnerActive func(t *testing.T, w domain.Wallet, active bool)
 }
 
 var errAbort = errors.New("repotest: batalkan transaksi")
@@ -75,6 +77,38 @@ func RunWalletRepoContract(t *testing.T, factory func(t *testing.T) WalletFixtur
 		}
 		if _, err := f.Wallets.GetByUserID(ctx, uuid.Must(uuid.NewV7())); !errors.Is(err, domain.ErrWalletNotFound) {
 			t.Fatalf("user tanpa wallet: err = %v; want ErrWalletNotFound", err)
+		}
+	})
+
+	t.Run("OwnerActive mencerminkan users.is_active di GetByUserID & LockByIDs", func(t *testing.T) {
+		f := factory(t)
+		active, inactive := f.SeedWallet(t, 1), f.SeedWallet(t, 2)
+		f.SetOwnerActive(t, inactive, false)
+
+		for _, c := range []struct {
+			w    domain.Wallet
+			want bool
+		}{{active, true}, {inactive, false}} {
+			got, err := f.Wallets.GetByUserID(ctx, c.w.UserID)
+			if err != nil || got.OwnerActive != c.want {
+				t.Errorf("GetByUserID(%s).OwnerActive = %v, %v; want %v", c.w.ID, got.OwnerActive, err, c.want)
+			}
+		}
+		err := f.Tx.WithinTx(ctx, func(ctx context.Context, r domain.Repos) error {
+			ws, err := r.Wallets.LockByIDs(ctx, active.ID, inactive.ID)
+			if err != nil {
+				return err
+			}
+			// Wallet milik akun nonaktif tetap terkunci & terbaca — keputusan menolak ada di usecase.
+			for _, w := range ws {
+				if want := w.ID == active.ID; w.OwnerActive != want {
+					t.Errorf("LockByIDs: wallet %s OwnerActive = %v; want %v", w.ID, w.OwnerActive, want)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	})
 

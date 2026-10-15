@@ -77,3 +77,22 @@ func TestUserRepository_MerchantHasNoWallet(t *testing.T) {
 		t.Errorf("merchant tidak boleh punya wallet (err=%v)", err)
 	}
 }
+
+// Menonaktifkan user (setara UPDATE users) harus terlihat di Wallet.OwnerActive — sama seperti
+// JOIN users di query wallet Postgres.
+func TestUserRepository_UpdateSyncsWalletOwnerActive(t *testing.T) {
+	ctx := context.Background()
+	ledger := memory.NewLedger()
+	users := memory.NewUserRepository(ledger)
+	u := domain.User{Email: "budi@mail.com", PasswordHash: "x", Role: domain.RoleUser}
+	if err := users.CreateWithWallet(ctx, &u); err != nil {
+		t.Fatal(err)
+	}
+	for _, active := range []bool{true, false, true} {
+		u.IsActive = active
+		users.Update(u)
+		if w, _ := ledger.GetByUserID(ctx, u.ID); w.OwnerActive != active {
+			t.Fatalf("is_active=%v → OwnerActive = %v", active, w.OwnerActive)
+		}
+	}
+}

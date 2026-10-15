@@ -70,6 +70,7 @@ func NewRouter(d RouterDeps) *gin.Engine {
 	walletGroup := authed.Group("/wallet", middleware.RequireRole(domain.RoleUser))
 	{
 		walletGroup.GET("/balance", d.Wallet.Balance)
+		walletGroup.POST("/transfer", d.Wallet.Transfer)
 	}
 
 	return r

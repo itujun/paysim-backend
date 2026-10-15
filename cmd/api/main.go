@@ -73,7 +73,7 @@ func run() error {
 		return err
 	}
 
-	walletSvc := wallet.NewService(wallet.Deps{Wallets: postgres.NewWalletReader(pool)})
+	walletSvc := wallet.NewService(wallet.Deps{Wallets: postgres.NewWalletReader(pool), Tx: postgres.NewTxManager(pool)})
 
 	if cfg.App.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)

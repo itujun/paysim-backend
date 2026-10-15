@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -59,6 +60,27 @@ func (m Money) String() string {
 // di DTO, tanpa memformat sendiri.
 func (m Money) MarshalJSON() ([]byte, error) {
 	return strconv.AppendQuote(nil, m.String()), nil
+}
+
+// UnmarshalJSON hanya menerima STRING desimal ("150000.05"), lewat ParseMoney (satu sumber
+// aturan format & MaxMoney). Number JSON ditolak: decoder sudah membacanya sebagai float64,
+// presisi rusak sebelum sampai ke sini. null juga ditolak (encoding/json memanggil
+// UnmarshalJSON untuk null) agar nominal tidak diam-diam jadi 0. Tanda & nol tidak ditolak di
+// sini — itu aturan bisnis per operasi (mis. transfer wajib > 0), divalidasi di usecase.
+func (m *Money) UnmarshalJSON(b []byte) error {
+	if len(b) == 0 || b[0] != '"' {
+		return fmt.Errorf("%w: harus string desimal, bukan %s", ErrInvalidMoney, b)
+	}
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidMoney, err)
+	}
+	v, err := ParseMoney(s)
+	if err != nil {
+		return err
+	}
+	*m = v
+	return nil
 }
 
 func isDigits(s string) bool {

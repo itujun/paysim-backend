@@ -32,44 +32,67 @@ func (q *Queries) CreateWallet(ctx context.Context, userID uuid.UUID) (Wallet, e
 }
 
 const getWalletByUserID = `-- name: GetWalletByUserID :one
-SELECT id, user_id, balance, created_at, updated_at FROM wallets WHERE user_id = $1
+SELECT w.id, w.user_id, w.balance, w.created_at, w.updated_at, u.is_active AS owner_active
+FROM wallets w
+JOIN users u ON u.id = w.user_id
+WHERE w.user_id = $1
 `
 
-func (q *Queries) GetWalletByUserID(ctx context.Context, userID uuid.UUID) (Wallet, error) {
+type GetWalletByUserIDRow struct {
+	Wallet      Wallet
+	OwnerActive bool
+}
+
+// owner_active ikut dibaca agar domain.Wallet selalu lengkap (tidak ada field bernilai nol palsu).
+func (q *Queries) GetWalletByUserID(ctx context.Context, userID uuid.UUID) (GetWalletByUserIDRow, error) {
 	row := q.db.QueryRow(ctx, getWalletByUserID, userID)
-	var i Wallet
+	var i GetWalletByUserIDRow
 	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.Balance,
-		&i.CreatedAt,
-		&i.UpdatedAt,
+		&i.Wallet.ID,
+		&i.Wallet.UserID,
+		&i.Wallet.Balance,
+		&i.Wallet.CreatedAt,
+		&i.Wallet.UpdatedAt,
+		&i.OwnerActive,
 	)
 	return i, err
 }
 
 const lockWalletsByIDs = `-- name: LockWalletsByIDs :many
-SELECT id, user_id, balance, created_at, updated_at FROM wallets WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE
+SELECT w.id, w.user_id, w.balance, w.created_at, w.updated_at, u.is_active AS owner_active
+FROM wallets w
+JOIN users u ON u.id = w.user_id
+WHERE w.id = ANY($1::uuid[])
+ORDER BY w.id
+FOR UPDATE OF w
 `
+
+type LockWalletsByIDsRow struct {
+	Wallet      Wallet
+	OwnerActive bool
+}
 
 // Mengunci beberapa wallet sekaligus. ORDER BY id membuat lock diambil berurutan ID naik
 // (LockRows berjalan di atas Sort), apa pun urutan input — dua transfer berlawanan arah
 // (A→B dan B→A) mengunci dalam urutan sama sehingga tidak bisa deadlock.
-func (q *Queries) LockWalletsByIDs(ctx context.Context, ids []uuid.UUID) ([]Wallet, error) {
+// FOR UPDATE OF w: yang dikunci hanya baris wallet; users hanya dibaca (status pemilik ikut
+// terbaca di snapshot yang sama, tanpa query terpisah di dalam tx).
+func (q *Queries) LockWalletsByIDs(ctx context.Context, ids []uuid.UUID) ([]LockWalletsByIDsRow, error) {
 	rows, err := q.db.Query(ctx, lockWalletsByIDs, ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Wallet{}
+	items := []LockWalletsByIDsRow{}
 	for rows.Next() {
-		var i Wallet
+		var i LockWalletsByIDsRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.UserID,
-			&i.Balance,
-			&i.CreatedAt,
-			&i.UpdatedAt,
+			&i.Wallet.ID,
+			&i.Wallet.UserID,
+			&i.Wallet.Balance,
+			&i.Wallet.CreatedAt,
+			&i.Wallet.UpdatedAt,
+			&i.OwnerActive,
 		); err != nil {
 			return nil, err
 		}

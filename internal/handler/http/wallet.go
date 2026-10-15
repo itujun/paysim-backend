@@ -12,11 +12,13 @@ import (
 	"github.com/itujun/paysim-backend/internal/domain"
 	"github.com/itujun/paysim-backend/internal/handler/http/response"
 	"github.com/itujun/paysim-backend/internal/middleware"
+	"github.com/itujun/paysim-backend/internal/usecase/wallet"
 )
 
 // WalletService adalah kontrak usecase wallet yang dibutuhkan handler.
 type WalletService interface {
 	GetBalance(ctx context.Context, userID uuid.UUID) (domain.Wallet, error)
+	Transfer(ctx context.Context, in wallet.TransferInput) (wallet.TransferResult, error)
 }
 
 type WalletHandler struct {
@@ -62,12 +64,77 @@ func (h *WalletHandler) Balance(c *gin.Context) {
 	})
 }
 
-// writeWalletError: termasuk wallet.ErrWalletMissing → 500 (dicatat ERROR lewat c.Error),
-// detail tidak dibocorkan ke client.
-func writeWalletError(c *gin.Context, err error) {
-	if response.ContextError(c, err) {
+// transferRequest hanya memeriksa BENTUK: UUID valid & amount string desimal (Money.UnmarshalJSON).
+// Aturan isi (amount > 0, tujuan terisi, bukan diri sendiri) ada di usecase. Pengirim tidak ada
+// di body — selalu pemilik access token.
+type transferRequest struct {
+	ToWalletID uuid.UUID    `json:"to_wallet_id"`
+	Amount     domain.Money `json:"amount"`
+}
+
+type transferResponse struct {
+	ReferenceID  uuid.UUID    `json:"reference_id"`
+	FromWalletID uuid.UUID    `json:"from_wallet_id"`
+	ToWalletID   uuid.UUID    `json:"to_wallet_id"`
+	Amount       domain.Money `json:"amount"`
+	BalanceAfter domain.Money `json:"balance_after"` // saldo pengirim; saldo penerima tidak dibocorkan
+	Currency     string       `json:"currency"`
+}
+
+// Transfer godoc: POST /api/wallet/transfer — transfer saldo ke wallet user lain (by wallet ID).
+func (h *WalletHandler) Transfer(c *gin.Context) {
+	p, ok := middleware.PrincipalFrom(c)
+	if !ok {
+		_ = c.Error(errors.New("WalletHandler.Transfer dipasang tanpa middleware.Auth"))
+		response.InternalError(c)
 		return
 	}
-	_ = c.Error(err)
-	response.InternalError(c)
+	var req transferRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	// TODO(T2.5): ReferenceID diturunkan dari Idempotency-Key, bukan dibuat baru per request.
+	ref, err := uuid.NewV7()
+	if err != nil {
+		writeWalletError(c, err)
+		return
+	}
+	res, err := h.svc.Transfer(c.Request.Context(), wallet.TransferInput{
+		FromUserID: p.UserID, ToWalletID: req.ToWalletID, Amount: req.Amount, ReferenceID: ref,
+	})
+	if err != nil {
+		writeWalletError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	response.Data(c, http.StatusCreated, transferResponse{
+		ReferenceID:  res.ReferenceID,
+		FromWalletID: res.FromWalletID,
+		ToWalletID:   res.ToWalletID,
+		Amount:       res.Amount,
+		BalanceAfter: res.BalanceAfter,
+		Currency:     currencyIDR,
+	})
+}
+
+// writeWalletError memetakan error usecase wallet ke HTTP. wallet.ErrWalletMissing & error tak
+// dikenal → 500 (dicatat ERROR lewat c.Error), detail tidak dibocorkan ke client.
+func writeWalletError(c *gin.Context, err error) {
+	switch {
+	case writeValidationError(c, err):
+	case errors.Is(err, wallet.ErrRecipientNotFound):
+		response.Error(c, http.StatusNotFound, response.CodeRecipientNotFound, "Wallet tujuan tidak ditemukan")
+	case errors.Is(err, wallet.ErrSelfTransfer):
+		response.Error(c, http.StatusUnprocessableEntity, response.CodeSelfTransfer, "Tidak bisa transfer ke wallet sendiri")
+	case errors.Is(err, domain.ErrInsufficientBalance):
+		response.Error(c, http.StatusUnprocessableEntity, response.CodeInsufficientBalance, "Saldo tidak mencukupi")
+	case errors.Is(err, domain.ErrMoneyOverflow):
+		response.Error(c, http.StatusUnprocessableEntity, response.CodeBalanceLimitExceeded, "Transfer melebihi batas saldo wallet tujuan")
+	case errors.Is(err, domain.ErrAccountInactive):
+		response.Error(c, http.StatusForbidden, response.CodeAccountInactive, "Akun dinonaktifkan")
+	case response.ContextError(c, err):
+	default:
+		_ = c.Error(err)
+		response.InternalError(c)
+	}
 }

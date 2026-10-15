@@ -32,7 +32,7 @@ func (r WalletReader) GetByUserID(ctx context.Context, userID uuid.UUID) (domain
 	if err != nil {
 		return domain.Wallet{}, fmt.Errorf("postgres: get wallet by user: %w", err)
 	}
-	return toDomainWallet(row)
+	return toDomainWallet(row.Wallet, row.OwnerActive)
 }
 
 // walletTxRepo sengaja tidak diekspor: hanya dibuat TxManager dengan q yang terikat ke tx,
@@ -57,7 +57,7 @@ func (r walletTxRepo) LockByIDs(ctx context.Context, ids ...uuid.UUID) ([]domain
 	}
 	wallets := make([]domain.Wallet, len(rows))
 	for i, row := range rows {
-		if wallets[i], err = toDomainWallet(row); err != nil {
+		if wallets[i], err = toDomainWallet(row.Wallet, row.OwnerActive); err != nil {
 			return nil, err
 		}
 	}
@@ -75,16 +75,17 @@ func (r walletTxRepo) UpdateBalance(ctx context.Context, id uuid.UUID, newBalanc
 	return nil
 }
 
-func toDomainWallet(r sqlcgen.Wallet) (domain.Wallet, error) {
+func toDomainWallet(r sqlcgen.Wallet, ownerActive bool) (domain.Wallet, error) {
 	balance, err := toMoney(r.Balance)
 	if err != nil {
 		return domain.Wallet{}, fmt.Errorf("postgres: wallet %s balance: %w", r.ID, err)
 	}
 	return domain.Wallet{
-		ID:        r.ID,
-		UserID:    r.UserID,
-		Balance:   balance,
-		CreatedAt: r.CreatedAt,
-		UpdatedAt: r.UpdatedAt,
+		ID:          r.ID,
+		UserID:      r.UserID,
+		Balance:     balance,
+		OwnerActive: ownerActive,
+		CreatedAt:   r.CreatedAt,
+		UpdatedAt:   r.UpdatedAt,
 	}, nil
 }

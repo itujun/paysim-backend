@@ -97,10 +97,12 @@ func (r *UserRepository) insert(u *domain.User) error {
 // ---- Helper khusus test: inspeksi & mengubah state langsung (setara UPDATE manual di DB) ----
 
 // Update mengganti data user ber-ID sama, mis. menonaktifkan akun atau mengganti role.
+// is_active ikut tercermin di Wallet.OwnerActive (setara JOIN users di query wallet Postgres).
 func (r *UserRepository) Update(u domain.User) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.users[u.ID] = u
+	r.ledger.SetOwnerActive(u.ID, u.IsActive)
 }
 
 // Ledger mengembalikan store wallet yang dipakai CreateWithWallet.
