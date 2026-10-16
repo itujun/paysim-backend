@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,6 +23,13 @@ func (r Role) Valid() bool {
 		return true
 	}
 	return false
+}
+
+// NormalizeEmail: trim + lowercase, supaya "Budi@Mail.com" dan "budi@mail.com" dianggap akun
+// yang sama (UNIQUE di DB bersifat case-sensitive). Dipakai usecase auth dan kunci rate limit
+// login per email — keduanya wajib menghasilkan bentuk yang sama.
+func NormalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
 }
 
 // User adalah akun login dashboard (email + password → JWT).

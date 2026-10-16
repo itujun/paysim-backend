@@ -45,7 +45,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*Session, error) {
 		return nil, ErrInvalidCredentials
 	}
 
-	u, err := s.users.GetByEmail(ctx, normalizeEmail(in.Email))
+	u, err := s.users.GetByEmail(ctx, domain.NormalizeEmail(in.Email))
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 		// Tetap bayar biaya Argon2 penuh — lihat Service.dummyHash.

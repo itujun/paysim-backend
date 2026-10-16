@@ -3,7 +3,6 @@ package auth
 import (
 	"net/mail"
 	"net/url"
-	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -27,12 +26,6 @@ func firstError(errs ...error) error {
 		}
 	}
 	return nil
-}
-
-// normalizeEmail: trim + lowercase, supaya "Budi@Mail.com" dan "budi@mail.com" dianggap
-// akun yang sama (UNIQUE di DB bersifat case-sensitive).
-func normalizeEmail(email string) string {
-	return strings.ToLower(strings.TrimSpace(email))
 }
 
 func validateEmail(email string) error {

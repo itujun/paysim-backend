@@ -31,7 +31,7 @@ type RegisterMerchantResult struct {
 
 // RegisterUser membuat akun end-user beserta wallet bersaldo 0 (atomik di repository).
 func (s *Service) RegisterUser(ctx context.Context, in RegisterUserInput) (*domain.User, error) {
-	email := normalizeEmail(in.Email)
+	email := domain.NormalizeEmail(in.Email)
 	if err := firstError(validateEmail(email), validatePassword(in.Password)); err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func (s *Service) RegisterUser(ctx context.Context, in RegisterUserInput) (*doma
 // RegisterMerchant membuat akun merchant + profil bisnis + API key.
 // Yang disimpan hanya hash API key; plaintext dikembalikan sekali ke pemanggil.
 func (s *Service) RegisterMerchant(ctx context.Context, in RegisterMerchantInput) (*RegisterMerchantResult, error) {
-	email := normalizeEmail(in.Email)
+	email := domain.NormalizeEmail(in.Email)
 	name := strings.TrimSpace(in.BusinessName)
 	callback := strings.TrimSpace(in.CallbackURL)
 	if err := firstError(
