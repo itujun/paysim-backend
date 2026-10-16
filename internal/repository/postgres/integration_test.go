@@ -216,3 +216,43 @@ func TestLockByIDs_NotBlockedByChildInsert(t *testing.T) {
 		t.Fatalf("LockByIDs tertahan oleh INSERT anak ber-FK di tx lain (%v) — lock wallet harus FOR NO KEY UPDATE", err)
 	}
 }
+
+// Waktu Topup yang dikembalikan ke klien wajib sama dengan nilai tersimpan (presisi TIMESTAMPTZ
+// = mikrodetik): response pertama (create/simulasi) identik dengan pembacaan ulang dari DB
+// (GET /topups/:id, replay backstop Idempotency-Key). Waktu Go nanodetik → beda di JSON.
+func TestTopupTimes_RoundTripPostgres(t *testing.T) {
+	ctx := context.Background()
+	f := pgFixture(t)
+	w := f.SeedWallet(t, 0)
+	now := time.Date(2026, 10, 16, 5, 0, 0, 123456789, time.UTC)
+	tp, err := domain.NewTopup(w.ID, 50_000_00, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := postgres.NewTopupRepository(pool)
+	if err := repo.Create(ctx, tp); err != nil {
+		t.Fatal(err)
+	}
+	err = f.Tx.WithinTx(ctx, func(ctx context.Context, r domain.Repos) error {
+		if _, err := r.Topups.LockByOrderID(ctx, tp.OrderID); err != nil {
+			return err
+		}
+		if _, err := tp.Apply(domain.TopupSuccess, now.Add(time.Second)); err != nil {
+			return err
+		}
+		return r.Topups.UpdateStatus(ctx, tp)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.GetForUser(ctx, tp.ID, w.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := func(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+	if ts(got.CreatedAt) != ts(tp.CreatedAt) || ts(got.UpdatedAt) != ts(tp.UpdatedAt) ||
+		got.SettledAt == nil || ts(*got.SettledAt) != ts(*tp.SettledAt) {
+		t.Fatalf("tersimpan created=%s updated=%s settled=%v; dikembalikan created=%s updated=%s settled=%s — harus identik",
+			ts(got.CreatedAt), ts(got.UpdatedAt), got.SettledAt, ts(tp.CreatedAt), ts(tp.UpdatedAt), ts(*tp.SettledAt))
+	}
+}

@@ -122,3 +122,22 @@ func TestTopupSourceLedgerType(t *testing.T) {
 		}
 	}
 }
+
+// Waktu entitas = presisi TIMESTAMPTZ: response pertama sama dengan pembacaan ulang dari DB.
+func TestTopupTimesHaveDBPrecision(t *testing.T) {
+	now := time.Date(2026, 10, 16, 5, 0, 0, 123456789, time.UTC)
+	tp, err := NewTopup(uuid.Must(uuid.NewV7()), 50_000_00, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 10, 16, 5, 0, 0, 123456000, time.UTC)
+	if !tp.CreatedAt.Equal(want) || !tp.UpdatedAt.Equal(want) {
+		t.Errorf("created_at=%v updated_at=%v; want %v (dipotong ke µs)", tp.CreatedAt, tp.UpdatedAt, want)
+	}
+	if _, err := tp.Apply(TopupSuccess, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if want := want.Add(time.Second); !tp.SettledAt.Equal(want) || !tp.UpdatedAt.Equal(want) {
+		t.Errorf("settled_at=%v updated_at=%v; want %v", tp.SettledAt, tp.UpdatedAt, want)
+	}
+}

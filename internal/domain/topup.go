@@ -85,7 +85,13 @@ func NewSimulatedTopup(walletID uuid.UUID, amount Money, now time.Time) (Topup, 
 	})
 }
 
+// dbTime: presisi TIMESTAMPTZ (mikrodetik). Waktu entitas dibulatkan di sini agar nilai yang
+// dikembalikan ke klien sama persis dengan yang tersimpan — response pertama dan pembacaan
+// ulang dari DB (GET /topups/:id, replay backstop Idempotency-Key) identik byte demi byte.
+func dbTime(t time.Time) time.Time { return t.Truncate(time.Microsecond) }
+
 func newTopup(walletID uuid.UUID, amount Money, now time.Time, src TopupSource, orderID func(uuid.UUID) string) (Topup, error) {
+	now = dbTime(now)
 	switch {
 	case amount <= 0:
 		return Topup{}, ErrInvalidAmount
@@ -127,6 +133,7 @@ func (t *Topup) Apply(to TopupStatus, now time.Time) (changed bool, err error) {
 		}
 		return false, nil
 	}
+	now = dbTime(now)
 	t.Status, t.UpdatedAt = to, now
 	if to == TopupSuccess {
 		t.SettledAt = &now
