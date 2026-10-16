@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -30,6 +31,8 @@ func pgFixture(*testing.T) repotest.WalletFixture {
 	return repotest.WalletFixture{
 		Tx:             postgres.NewTxManager(pool),
 		Wallets:        postgres.NewWalletReader(pool),
+		Transactions:   postgres.NewTransactionReader(pool),
+		Topups:         postgres.NewTopupRepository(pool),
 		MaxConcurrency: int(pool.Config().MaxConns),
 		SeedWallet: func(t *testing.T, balance domain.Money) domain.Wallet {
 			t.Helper()
@@ -59,7 +62,43 @@ func pgFixture(*testing.T) repotest.WalletFixture {
 				t.Fatal(err)
 			}
 		},
+		TopupsOf: topupsOf,
+		SetCreatedAt: func(t *testing.T, entryID uuid.UUID, at time.Time) {
+			t.Helper()
+			if _, err := pool.Exec(context.Background(), `UPDATE transactions SET created_at = $1 WHERE id = $2`, at, entryID); err != nil {
+				t.Fatal(err)
+			}
+		},
 	}
+}
+
+// topupsOf: baris topups milik wallet — cukup kolom yang diperiksa suite (status, nominal, sumber).
+func topupsOf(t *testing.T, walletID uuid.UUID) []domain.Topup {
+	t.Helper()
+	rows, err := pool.Query(context.Background(),
+		`SELECT id, wallet_id, order_id, amount::text, status, source FROM topups WHERE wallet_id = $1`, walletID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []domain.Topup
+	for rows.Next() {
+		var (
+			tp     domain.Topup
+			amount string
+		)
+		if err := rows.Scan(&tp.ID, &tp.WalletID, &tp.OrderID, &amount, &tp.Status, &tp.Source); err != nil {
+			t.Fatal(err)
+		}
+		if tp.Amount, err = domain.ParseMoney(amount); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, tp)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // ledgerOf: entri ledger wallet urut sesuai insert. created_at = clock_timestamp() saat INSERT
@@ -104,6 +143,14 @@ func TestTransferConcurrency_Postgres(t *testing.T) {
 	wallettest.RunTransferConcurrency(t, pgFixture)
 }
 
+func TestTopupSuite_Postgres(t *testing.T) {
+	wallettest.RunTopupSuite(t, pgFixture)
+}
+
+func TestHistory_Postgres(t *testing.T) {
+	wallettest.RunHistorySuite(t, pgFixture)
+}
+
 // Urutan lock harus ditentukan ORDER BY w.id, bukan rencana planner. Tanpa ORDER BY, urutan baris
 // mengikuti plan: Merge Join via wallets_user_id_key (urutan user_id, terlihat di DB lokal) atau
 // Bitmap Heap Scan (urutan fisik heap, terlihat di container). Pada data register biasa keduanya
@@ -131,5 +178,41 @@ func TestLockByIDs_OrderIsWalletIDNotPlan(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Lapisan pertama anti-deadlock FK (T1.16): lock wallet FOR NO KEY UPDATE tidak bentrok dengan
+// FOR KEY SHARE yang diambil INSERT baris anak ber-FK (topups/transactions) di tx lain. Dengan
+// FOR UPDATE, pengunci wallet menunggu tx penyisip — separuh pola deadlock "INSERT anak lalu lock
+// induk". Lapisan kedua (kunci induk sebelum INSERT anak) membuat suite konkurensi tidak bisa
+// melihat perbedaan ini (mutasi FOR UPDATE tetap hijau di sana), jadi diuji langsung.
+func TestLockByIDs_NotBlockedByChildInsert(t *testing.T) {
+	ctx := context.Background()
+	f := pgFixture(t)
+	w := f.SeedWallet(t, 0)
+
+	child, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = child.Rollback(ctx) }()
+	tp, err := domain.NewSimulatedTopup(w.ID, 10_000_00, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := child.Exec(ctx, `INSERT INTO topups (id, wallet_id, order_id, amount, status, source, created_at, updated_at)
+		VALUES ($1, $2, $3, 10000, 'pending', 'simulated', now(), now())`, tp.ID, w.ID, tp.OrderID); err != nil {
+		t.Fatal(err)
+	}
+
+	// tx penyisip masih terbuka (memegang KEY SHARE pada baris wallet)
+	lockCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	err = f.Tx.WithinTx(lockCtx, func(ctx context.Context, r domain.Repos) error {
+		_, err := r.Wallets.LockByIDs(ctx, w.ID)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("LockByIDs tertahan oleh INSERT anak ber-FK di tx lain (%v) — lock wallet harus FOR NO KEY UPDATE", err)
 	}
 }

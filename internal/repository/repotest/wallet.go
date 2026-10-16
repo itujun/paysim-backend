@@ -1,5 +1,5 @@
 // Package repotest berisi contract test yang dijalankan terhadap setiap implementasi
-// repository (memory sekarang, Postgres via testcontainers di T1.18), sehingga keduanya
+// repository (memory dan Postgres via testcontainers), sehingga keduanya
 // terbukti berperilaku sama.
 package repotest
 
@@ -18,14 +18,20 @@ import (
 
 // WalletFixture adalah satu instance repository yang masih kosong.
 type WalletFixture struct {
-	Tx      domain.TxManager
-	Wallets domain.WalletReader
+	Tx           domain.TxManager
+	Wallets      domain.WalletReader
+	Transactions domain.TransactionReader // riwayat (wallettest)
+	Topups       domain.TopupRepository   // top-up di luar tx: seed top-up pending lewat CreateTopup
 	// SeedWallet membuat wallet baru (beserta user pemiliknya bila perlu) dengan saldo awal.
 	SeedWallet func(t *testing.T, balance domain.Money) domain.Wallet
 	// LedgerOf mengembalikan entri ledger milik wallet, urut sesuai insert.
 	LedgerOf func(t *testing.T, walletID uuid.UUID) []domain.Transaction
 	// SetOwnerActive mengubah users.is_active pemilik wallet.
 	SetOwnerActive func(t *testing.T, w domain.Wallet, active bool)
+	// TopupsOf mengembalikan semua baris topups milik wallet (urutan bebas).
+	TopupsOf func(t *testing.T, walletID uuid.UUID) []domain.Topup
+	// SetCreatedAt mengubah created_at entri ledger (uji pemecah seri created_at kembar).
+	SetCreatedAt func(t *testing.T, entryID uuid.UUID, at time.Time)
 	// MaxConcurrency: jumlah tx yang benar-benar bisa berjalan serentak (MaxConns pool Postgres).
 	// 0 = tanpa batas (memory).
 	MaxConcurrency int
@@ -321,6 +327,10 @@ func RunWalletRepoContract(t *testing.T, factory func(t *testing.T) WalletFixtur
 		testLockBlocksSecondTx(t, factory(t))
 	})
 
+	t.Run("created_at ledger = waktu INSERT, bukan waktu mulai tx", func(t *testing.T) {
+		testCreatedAtIsInsertTime(t, factory(t))
+	})
+
 	t.Run("debit serentak dari saldo sama tidak pernah overdraft", func(t *testing.T) {
 		const n, amount = 20, 1_000
 		f := factory(t)
@@ -362,66 +372,145 @@ func RunWalletRepoContract(t *testing.T, factory func(t *testing.T) WalletFixtur
 	})
 }
 
-// blockWindow: lama B harus tetap tertahan selama A memegang lock. Bukan sinkronisasi (urutan
-// dijamin channel) — hanya batas berapa lama "B belum selesai" dianggap bukti tertahan.
+// blockWindow: lama tx kedua harus tetap tertahan selama tx pertama memegang lock. Bukan
+// sinkronisasi (urutan dijamin channel) — hanya batas berapa lama "belum selesai" dianggap bukti
+// tertahan.
 const blockWindow = 300 * time.Millisecond
 
-// testLockBlocksSecondTx memaksa dua tx overlap lewat channel, bukan timing goroutine acak:
-// A mengunci wallet, menaikkan saldo, lalu menahan tx; B mengunci wallet yang sama → harus
-// BLOCK sampai A commit, lalu membaca saldo hasil A (bukan snapshot basi). Gagal deterministik
-// bila lock baris hilang, berapa pun ukuran pool.
-func testLockBlocksSecondTx(t *testing.T, f WalletFixture) {
+// RequireBlocks memaksa dua tx overlap lewat channel, bukan timing goroutine acak: tx A
+// menjalankan hold lalu menahan tx; tx B menjalankan contend → wajib BELUM selesai selama A
+// tertahan, lalu selesai setelah A commit. Gagal deterministik bila lock baris hilang, berapa pun
+// ukuran pool. Pemeriksaan isi (mis. B membaca hasil commit A) dilakukan pemanggil lewat closure.
+func RequireBlocks(t *testing.T, tx domain.TxManager, hold, contend func(ctx context.Context, r domain.Repos) error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	w := f.SeedWallet(t, 100_00)
 
-	aLocked, releaseA, bDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	aLocked, releaseA := make(chan struct{}), make(chan struct{})
+	aDone, bDone := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(releaseA) })
 	defer release() // t.Fatal pun melepas A: tx menggantung menahan koneksi/mutex subtest lain
 
 	var aErr, bErr error
-	var bSaw domain.Money
-	aDone := make(chan struct{})
-	go func() { // A
+	go func() {
 		defer close(aDone)
-		aErr = f.Tx.WithinTx(ctx, func(ctx context.Context, r domain.Repos) error {
-			ws, err := r.Wallets.LockByIDs(ctx, w.ID)
-			if err == nil {
-				err = ws[0].Credit(1_00)
-			}
-			if err == nil {
-				err = r.Wallets.UpdateBalance(ctx, w.ID, ws[0].Balance)
-			}
+		aErr = tx.WithinTx(ctx, func(ctx context.Context, r domain.Repos) error {
+			err := hold(ctx, r)
 			close(aLocked)
 			<-releaseA
 			return err
 		})
 	}()
 	<-aLocked
-
-	go func() { // B
+	go func() {
 		defer close(bDone)
-		bErr = f.Tx.WithinTx(ctx, func(ctx context.Context, r domain.Repos) error {
-			ws, err := r.Wallets.LockByIDs(ctx, w.ID)
-			if err == nil {
-				bSaw = ws[0].Balance
-			}
-			return err
-		})
+		bErr = tx.WithinTx(ctx, contend)
 	}()
 
 	select {
 	case <-bDone:
-		t.Fatalf("B selesai saat A masih memegang lock (err=%v, saldo=%s) → lock tidak bekerja", bErr, bSaw)
+		t.Fatalf("tx kedua selesai (err=%v) saat tx pertama masih memegang lock → lock tidak bekerja", bErr)
 	case <-time.After(blockWindow):
 	}
 	release()
 	<-aDone
 	<-bDone
 	if aErr != nil || bErr != nil {
-		t.Fatalf("A err=%v, B err=%v", aErr, bErr)
+		t.Fatalf("tx pertama err=%v, tx kedua err=%v", aErr, bErr)
 	}
+}
+
+// creditWithEntry: Credit + UpdateBalance + entri ledger topup_simulated untuk wallet terkunci.
+func creditWithEntry(ctx context.Context, r domain.Repos, id uuid.UUID, amount domain.Money) (domain.Wallet, error) {
+	ws, err := r.Wallets.LockByIDs(ctx, id)
+	if err != nil {
+		return domain.Wallet{}, err
+	}
+	w := ws[0]
+	if err := w.Credit(amount); err != nil {
+		return w, err
+	}
+	if err := r.Wallets.UpdateBalance(ctx, w.ID, w.Balance); err != nil {
+		return w, err
+	}
+	entry, err := domain.NewWalletEntry(w, domain.TransactionTopupSimulated, amount, domain.EntryRef{})
+	if err != nil {
+		return w, err
+	}
+	return w, r.Transactions.Insert(ctx, entry)
+}
+
+// testLockBlocksSecondTx: A mengunci wallet dan menaikkan saldo lalu menahan tx; B mengunci wallet
+// yang sama → tertahan sampai A commit, lalu membaca saldo hasil A (bukan snapshot basi).
+func testLockBlocksSecondTx(t *testing.T, f WalletFixture) {
+	w := f.SeedWallet(t, 100_00)
+	var bSaw domain.Money
+	RequireBlocks(t, f.Tx,
+		func(ctx context.Context, r domain.Repos) error {
+			_, err := creditWithEntry(ctx, r, w.ID, 1_00)
+			return err
+		},
+		func(ctx context.Context, r domain.Repos) error {
+			ws, err := r.Wallets.LockByIDs(ctx, w.ID)
+			if err == nil {
+				bSaw = ws[0].Balance
+			}
+			return err
+		})
 	if bSaw != 101_00 {
-		t.Errorf("B membaca saldo %s; want 101.00 (hasil commit A, bukan snapshot sebelum A)", bSaw)
+		t.Errorf("tx kedua membaca saldo %s; want 101.00 (hasil commit tx pertama, bukan snapshot sebelumnya)", bSaw)
+	}
+}
+
+// testCreatedAtIsInsertTime: created_at ledger wajib waktu INSERT (clock_timestamp), bukan waktu
+// MULAI tx (now()). B memulai tx lebih dulu, lalu menunggu A (mulai belakangan) selesai mengkredit
+// wallet yang sama; B mengkredit sesudahnya → balance_after B lebih besar, sehingga created_at B
+// juga harus lebih besar. Dengan now(), created_at B = awal tx B < created_at A → riwayat terbalik.
+// Deterministik: urutan dipaksa channel. Di memory WithinTx menyerialkan semua tx (A tertahan
+// mutex), jadi B berhenti menunggu setelah blockWindow dan mengkredit lebih dulu — invarian sama.
+func testCreatedAtIsInsertTime(t *testing.T, f WalletFixture) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	w := f.SeedWallet(t, 0)
+
+	bStarted, aDone := make(chan struct{}), make(chan struct{})
+	var aErr error
+	bErr := make(chan error, 1)
+	go func() {
+		bErr <- f.Tx.WithinTx(ctx, func(ctx context.Context, r domain.Repos) error {
+			close(bStarted) // tx B sudah BEGIN: now() milik B kini tetap
+			select {
+			case <-aDone:
+			case <-time.After(blockWindow):
+			}
+			_, err := creditWithEntry(ctx, r, w.ID, 2_00)
+			return err
+		})
+	}()
+	<-bStarted
+	go func() {
+		defer close(aDone)
+		aErr = f.Tx.WithinTx(ctx, func(ctx context.Context, r domain.Repos) error {
+			_, err := creditWithEntry(ctx, r, w.ID, 1_00)
+			return err
+		})
+	}()
+	if err := <-bErr; err != nil {
+		t.Fatal(err)
+	}
+	<-aDone
+	if aErr != nil {
+		t.Fatal(aErr)
+	}
+
+	// LedgerOf urut (created_at, id) — urutan yang sama dengan riwayat (dibalik).
+	entries := f.LedgerOf(t, w.ID)
+	if len(entries) != 2 {
+		t.Fatalf("entri = %d; want 2", len(entries))
+	}
+	if entries[0].BalanceAfter >= entries[1].BalanceAfter || entries[1].CreatedAt.Before(entries[0].CreatedAt) {
+		t.Errorf("urutan created_at tidak mengikuti urutan insert: [%s @%s] lalu [%s @%s]",
+			entries[0].BalanceAfter, entries[0].CreatedAt.Format(time.RFC3339Nano),
+			entries[1].BalanceAfter, entries[1].CreatedAt.Format(time.RFC3339Nano))
 	}
 }

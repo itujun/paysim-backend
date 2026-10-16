@@ -1,16 +1,14 @@
-// Package wallettest berisi test konkurensi transfer yang dijalankan terhadap setiap
-// implementasi repository (memory.Ledger sekarang, Postgres via testcontainers di T1.18).
-// Test memakai usecase wallet.Transfer asli — yang diuji adalah gabungan aturan usecase
-// (urutan lock, cek saldo pada baris terkunci) dan jaminan isolasi repository.
+// Package wallettest berisi suite wallet (transfer, top-up, riwayat) yang dijalankan terhadap
+// setiap implementasi repository (memory.Ledger dan Postgres via testcontainers). Suite memakai
+// usecase wallet asli — yang diuji adalah gabungan aturan usecase (urutan lock, cek saldo pada
+// baris terkunci) dan jaminan isolasi repository.
 package wallettest
 
 import (
 	"context"
 	"errors"
 	"slices"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -19,59 +17,27 @@ import (
 	"github.com/itujun/paysim-backend/internal/usecase/wallet"
 )
 
-// deadlockTimeout: batas seluruh skenario. Postgres mendeteksi deadlock setelah
-// deadlock_timeout (default 1 dtk) dan menggagalkan salah satu tx; batas ini menangkap
-// sisanya (hang) agar test gagal jelas, bukan menggantung sampai timeout `go test`.
-const deadlockTimeout = 30 * time.Second
-
 type transferJob struct {
 	from, to domain.Wallet
 	amount   domain.Money
 }
 
-// runConcurrently menjalankan semua job serentak (dilepas bersamaan lewat barrier agar
-// kontensi maksimal) dan mengembalikan error per job, urut sesuai jobs.
-// Fixture yang tidak mampu menjalankan len(jobs) tx serentak ditolak (RequireConcurrency).
+// runConcurrently menjalankan semua transfer serentak, error per job urut sesuai jobs.
 func runConcurrently(t *testing.T, f repotest.WalletFixture, jobs []transferJob) []error {
 	t.Helper()
-	f.RequireConcurrency(t, len(jobs))
-	svc := wallet.NewService(wallet.Deps{Wallets: f.Wallets, Tx: f.Tx})
-	ctx, cancel := context.WithTimeout(context.Background(), deadlockTimeout)
-	defer cancel()
-
-	errs := make([]error, len(jobs))
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	for i, j := range jobs {
-		wg.Go(func() {
-			<-start
-			_, errs[i] = svc.Transfer(ctx, wallet.TransferInput{
-				FromUserID: j.from.UserID, ToWalletID: j.to.ID, Amount: j.amount, ReferenceID: uuid.Must(uuid.NewV7()),
-			})
+	svc := newService(f)
+	return runParallel(t, f, len(jobs), func(ctx context.Context, i int) error {
+		j := jobs[i]
+		_, err := svc.Transfer(ctx, wallet.TransferInput{
+			FromUserID: j.from.UserID, ToWalletID: j.to.ID, Amount: j.amount, ReferenceID: uuid.Must(uuid.NewV7()),
 		})
-	}
-	close(start)
-
-	done := make(chan struct{})
-	go func() { wg.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(deadlockTimeout + 5*time.Second):
-		t.Fatalf("transfer serentak tidak selesai dalam %s — kemungkinan deadlock", deadlockTimeout)
-	}
-	return errs
+		return err
+	})
 }
 
 // RunTransferConcurrency menguji transfer serentak. factory dipanggil sekali per subtest.
 func RunTransferConcurrency(t *testing.T, factory func(t *testing.T) repotest.WalletFixture) {
-	balance := func(t *testing.T, f repotest.WalletFixture, w domain.Wallet) domain.Money {
-		t.Helper()
-		got, err := f.Wallets.GetByUserID(context.Background(), w.UserID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return got.Balance
-	}
+	balance := balanceOf
 
 	// N goroutine dari SATU pengirim ke beberapa penerima, saldo hanya cukup untuk sebagian.
 	// Tanpa lock yang benar (lost update) jumlah sukses melebihi saldo / saldo jadi negatif.

@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Mutation test SQL (T1.18): rusak satu query → sqlc generate → jalankan integration test yang
+# WAJIB menangkapnya → kembalikan lewat git. Membuktikan setiap lock/aturan SQL kritis dijaga test
+# di PostgreSQL asli, dan bisa diulang setiap kali query berubah. Tidak dijalankan di CI (lambat:
+# satu container per mutasi). File SQL & sqlcgen dicadangkan dari working tree (tar) dan
+# dipulihkan setelah setiap mutasi — perubahan yang belum di-commit ikut diuji, tidak hilang.
+#
+#   make mutate-sql                    # semua mutasi
+#   make mutate-sql only=wallet-lock   # satu mutasi (nama di tabel MUTATIONS)
+#
+# Hasil: TERTANGKAP (test gagal = benar), LOLOS (test tetap hijau = celah), TIDAK-BERLAKU (pola
+# tidak cocok — query berubah, perbarui tabel), TANPA-TEST (regex -run tidak cocok test apa pun),
+# INVALID (sqlc/compile gagal), EKUIVALEN (mutasi bertanda equiv tetap hijau — sesuai harapan).
+# Exit 1 bila ada hasil selain TERTANGKAP/EKUIVALEN. Mutasi equiv yang ternyata TERTANGKAP juga
+# lolos (tidak merugikan), tetapi diberi catatan agar tabel/komentarnya diperbarui.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+GUARDED=(db/queries internal/repository/postgres/sqlcgen)
+PKG=./internal/repository/postgres/
+SQLC=${SQLC:-go tool sqlc}
+ONLY=${1:-}
+
+# nama | file | substitusi perl (-0: seluruh file) | regex `go test -run` yang wajib gagal (tanpa
+# '|' — pemisah kolom) [| equiv] — equivalent mutant: perilaku teramati identik, test diharapkan TETAP hijau. Tetap
+# dijalankan agar status "ekuivalen" terbukti ulang setiap query berubah, bukan sekadar klaim.
+MUTATIONS=(
+	"wallet-lock|db/queries/wallets.sql|s/\nFOR NO KEY UPDATE OF w;/;/|TestWalletRepoContract_Postgres/lock_wallet"
+	"wallet-for-update|db/queries/wallets.sql|s/\nFOR NO KEY UPDATE OF w;/\nFOR UPDATE OF w;/|TestLockByIDs_NotBlockedByChildInsert"
+	"wallet-order-desc|db/queries/wallets.sql|s/ORDER BY w\.id\nFOR/ORDER BY w.id DESC\nFOR/|TestWalletRepoContract_Postgres/LockByIDs_urut"
+	"wallet-order-hilang|db/queries/wallets.sql|s/ORDER BY w\.id\nFOR/FOR/|TestLockByIDs_OrderIsWalletIDNotPlan"
+	"topup-lock|db/queries/topups.sql|s/WHERE order_id = \\\$1 FOR NO KEY UPDATE;/WHERE order_id = \\\$1;/|TestTopupSuite_Postgres/lock_top-up"
+	"ledger-now|db/queries/transactions.sql|s/clock_timestamp\(\)\);/now());/|TestWalletRepoContract_Postgres/created_at"
+	"user-lock-by-token|db/queries/refresh_tokens.sql|s/token_hash = \\\$1\)\nFOR NO KEY UPDATE;/token_hash = \\\$1);/|TestLogoutVsRotate_Postgres/logout\$"
+	"user-lock-by-id|db/queries/refresh_tokens.sql|s/WHERE id = \\\$1 FOR NO KEY UPDATE;/WHERE id = \\\$1;/|TestLogoutVsRotate_Postgres/logout-all"
+	# EKUIVALEN: lock baris token (OF rt) di GetRefreshTokenWithOwnerForUpdate. Rotate sudah
+	# mengunci baris users (LockUserByRefreshTokenHash) sebelum query ini, dan semua jalur yang
+	# mengubah refresh_tokens (Rotate, logout, logout-all) mengambil lock users yang sama → rotasi
+	# kedua dengan token sama sudah antre di users dan membaca revoked = true. Dipertahankan
+	# sebagai lapisan kedua untuk jalur masa depan yang mengubah token tanpa lock users; bila
+	# jalur seperti itu ditambah, test-nya harus membuat mutasi ini TERTANGKAP lalu hapus "equiv".
+	# Regex Rotate_Postgres = TestRotate_Postgres + TestLogoutVsRotate_Postgres.
+	"token-lock-of-rt|db/queries/refresh_tokens.sql|s/\nFOR NO KEY UPDATE OF rt;/;/|Rotate_Postgres|equiv"
+)
+
+logs=$(mktemp -d)
+echo "mutate-sql: log di $logs"
+tar -cf "$logs/orig.tar" "${GUARDED[@]}"
+restore() {
+	rm -rf "${GUARDED[@]}"
+	tar -xf "$logs/orig.tar"
+}
+trap restore EXIT
+
+# Baseline: tanpa mutasi semua harus hijau — kalau tidak (Docker mati, test rusak), setiap
+# mutasi akan terbaca "TERTANGKAP" palsu.
+if ! go test -tags integration -count=1 "$PKG" >"$logs/baseline.log" 2>&1; then
+	echo "mutate-sql: baseline gagal tanpa mutasi — lihat $logs/baseline.log" >&2
+	exit 2
+fi
+
+fail=0
+printf '%-22s %s\n' MUTASI HASIL
+for m in "${MUTATIONS[@]}"; do
+	IFS='|' read -r name file expr run expect <<<"$m"
+	[[ -n $ONLY && $ONLY != "$name" ]] && continue
+	log="$logs/$name.log"
+
+	perl -0pi -e "$expr" "$file"
+	if git diff --quiet -- "$file"; then
+		result=TIDAK-BERLAKU
+	elif ! { $SQLC generate && go vet -tags integration "$PKG"; } >"$log" 2>&1; then
+		result=INVALID
+	elif go test -tags integration -count=1 -run "$run" "$PKG" >>"$log" 2>&1; then
+		# regex tidak mencocokkan test apa pun → hijau tanpa menguji apa-apa
+		if grep -q "no tests to run" "$log"; then result=TANPA-TEST; else result=LOLOS; fi
+	else
+		result=TERTANGKAP
+	fi
+	restore
+
+	note=
+	if [[ $expect == equiv ]]; then
+		case $result in
+		LOLOS) result=EKUIVALEN ;;
+		TERTANGKAP) note=" (ditandai equiv tetapi tertangkap — perbarui tabel)" ;;
+		esac
+	fi
+	[[ $result == TERTANGKAP || $result == EKUIVALEN ]] || fail=1
+	printf '%-22s %s%s\n' "$name" "$result" "$note"
+done
+exit $fail
