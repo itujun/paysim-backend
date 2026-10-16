@@ -64,6 +64,12 @@ func (t TransactionType) Valid() bool {
 	return ok
 }
 
+// WalletOwned: tipe yang sah untuk entri wallet (bukan merchant).
+func (t TransactionType) WalletOwned() bool {
+	spec, ok := transactionTypes[t]
+	return ok && spec.owner == ownerWallet
+}
+
 // Direction mengembalikan "" untuk tipe yang tidak valid.
 func (t TransactionType) Direction() Direction { return transactionTypes[t].dir }
 
@@ -137,4 +143,33 @@ func isSet(id *uuid.UUID) bool { return id != nil && *id != uuid.Nil }
 type TransactionRepository interface {
 	// Insert menyimpan entri baru; ditolak jika t.Validate() gagal.
 	Insert(ctx context.Context, t Transaction) error
+}
+
+// TransactionCursor: posisi keyset riwayat — entri terakhir halaman sebelumnya. Halaman berikutnya
+// berisi entri yang (CreatedAt, ID)-nya lebih kecil (urutan terbaru dulu).
+type TransactionCursor struct {
+	CreatedAt time.Time
+	ID        uuid.UUID
+}
+
+// TransactionFilter: kriteria riwayat yang SUDAH divalidasi usecase.
+type TransactionFilter struct {
+	Types []TransactionType  // kosong = semua tipe
+	From  *time.Time         // inklusif
+	To    *time.Time         // eksklusif
+	After *TransactionCursor // nil = halaman pertama
+	Limit int                // jumlah baris maksimal yang diambil (> 0)
+}
+
+// WalletTransaction: entri ledger wallet + lawan transaksinya. CounterpartyWalletID hanya terisi
+// untuk transfer_in/transfer_out (wallet di sisi lain reference_id yang sama).
+type WalletTransaction struct {
+	Transaction
+	CounterpartyWalletID *uuid.UUID
+}
+
+// TransactionReader: baca riwayat di luar transaksi (tanpa lock).
+type TransactionReader interface {
+	// ListByWallet mengembalikan entri wallet terurut CreatedAt DESC, ID DESC, maksimal f.Limit.
+	ListByWallet(ctx context.Context, walletID uuid.UUID, f TransactionFilter) ([]WalletTransaction, error)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -22,6 +23,7 @@ type WalletService interface {
 	CreateTopup(ctx context.Context, in wallet.TopupInput) (wallet.TopupResult, error)
 	GetTopup(ctx context.Context, userID, topupID uuid.UUID) (wallet.TopupResult, error)
 	SimulateTopup(ctx context.Context, in wallet.TopupInput) (wallet.TopupResult, error)
+	ListTransactions(ctx context.Context, in wallet.HistoryInput) (wallet.HistoryResult, error)
 }
 
 type WalletHandler struct {
@@ -246,6 +248,85 @@ func (h *WalletHandler) SimulateTopup(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	response.Data(c, http.StatusCreated, newTopupStatusResponse(res))
+}
+
+type transactionResponse struct {
+	ID           uuid.UUID              `json:"id"`
+	Type         domain.TransactionType `json:"type"`
+	Direction    domain.Direction       `json:"direction"` // credit/debit: frontend tidak perlu memetakan tipe sendiri
+	Amount       domain.Money           `json:"amount"`
+	BalanceAfter domain.Money           `json:"balance_after"`
+	ReferenceID  *uuid.UUID             `json:"reference_id"` // transfer: sama di kedua sisi; top-up: topup_id
+	// CounterpartyWalletID: wallet lawan untuk transfer_in/out ("Transfer ke/dari …"), selain itu null.
+	CounterpartyWalletID *uuid.UUID `json:"counterparty_wallet_id"`
+	CreatedAt            time.Time  `json:"created_at"`
+}
+
+type cursorMeta struct {
+	NextCursor *string `json:"next_cursor"` // null = halaman terakhir
+}
+
+// ListTransactions godoc: GET /api/wallet/transactions — riwayat wallet pemilik access token,
+// terbaru dulu. Query: limit, cursor, type (boleh berulang), from (inklusif) & to (eksklusif)
+// dalam RFC3339 dengan offset. Handler hanya mem-parse BENTUK; aturan isi di usecase.
+func (h *WalletHandler) ListTransactions(c *gin.Context) {
+	p, ok := middleware.PrincipalFrom(c)
+	if !ok {
+		_ = c.Error(errors.New("WalletHandler.ListTransactions dipasang tanpa middleware.Auth"))
+		response.InternalError(c)
+		return
+	}
+	in := wallet.HistoryInput{UserID: p.UserID, Cursor: c.Query("cursor")}
+	if v, ok := c.GetQuery("limit"); ok {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			response.Error(c, http.StatusBadRequest, response.CodeValidation, "limit: harus bilangan bulat")
+			return
+		}
+		in.Limit = &n
+	}
+	for _, t := range c.QueryArray("type") {
+		in.Types = append(in.Types, domain.TransactionType(t))
+	}
+	for _, q := range []struct {
+		name string
+		dst  **time.Time
+	}{{"from", &in.From}, {"to", &in.To}} {
+		if v, ok := c.GetQuery(q.name); ok {
+			ts, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				response.Error(c, http.StatusBadRequest, response.CodeValidation,
+					q.name+": harus RFC3339 dengan zona waktu, mis. 2026-10-01T00:00:00+07:00")
+				return
+			}
+			*q.dst = &ts
+		}
+	}
+
+	res, err := h.svc.ListTransactions(c.Request.Context(), in)
+	if err != nil {
+		writeWalletError(c, err)
+		return
+	}
+	items := make([]transactionResponse, len(res.Items)) // [] bukan null saat kosong
+	for i, t := range res.Items {
+		items[i] = transactionResponse{
+			ID:                   t.ID,
+			Type:                 t.Type,
+			Direction:            t.Type.Direction(),
+			Amount:               t.Amount,
+			BalanceAfter:         t.BalanceAfter,
+			ReferenceID:          t.ReferenceID,
+			CounterpartyWalletID: t.CounterpartyWalletID,
+			CreatedAt:            t.CreatedAt.UTC(),
+		}
+	}
+	var meta cursorMeta
+	if res.NextCursor != "" {
+		meta.NextCursor = &res.NextCursor
+	}
+	c.Header("Cache-Control", "no-store")
+	response.List(c, http.StatusOK, items, meta)
 }
 
 // writeWalletError memetakan error usecase wallet ke HTTP. wallet.ErrWalletMissing & error tak

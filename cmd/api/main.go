@@ -78,9 +78,10 @@ func run() error {
 	}
 
 	walletSvc := wallet.NewService(wallet.Deps{
-		Wallets: postgres.NewWalletReader(pool),
-		Tx:      postgres.NewTxManager(pool),
-		Topups:  postgres.NewTopupRepository(pool),
+		Wallets:      postgres.NewWalletReader(pool),
+		Transactions: postgres.NewTransactionReader(pool),
+		Tx:           postgres.NewTxManager(pool),
+		Topups:       postgres.NewTopupRepository(pool),
 		Gateway: midtrans.New(midtrans.Config{
 			ServerKey:       cfg.Midtrans.ServerKey,
 			Production:      cfg.Midtrans.IsProduction(),

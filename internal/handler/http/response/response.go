@@ -86,11 +86,17 @@ func ContextError(c *gin.Context, err error) bool {
 // (pagination) di endpoint list tanpa mengubah bentuk yang sudah dipakai client.
 type DataEnvelope struct {
 	Data any `json:"data"`
+	Meta any `json:"meta,omitempty"`
 }
 
 // Data menulis response sukses dalam envelope { "data": v }.
 func Data(c *gin.Context, status int, v any) {
 	c.JSON(status, DataEnvelope{Data: v})
+}
+
+// List menulis response koleksi: { "data": [...], "meta": {...} } (mis. cursor pagination).
+func List(c *gin.Context, status int, items, meta any) {
+	c.JSON(status, DataEnvelope{Data: items, Meta: meta})
 }
 
 func InternalError(c *gin.Context) {

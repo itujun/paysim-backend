@@ -18,26 +18,28 @@ import (
 var ErrWalletMissing = errors.New("wallet: user tidak punya wallet (inkonsistensi data)")
 
 type Deps struct {
-	Wallets domain.WalletReader
-	Tx      domain.TxManager
-	Topups  domain.TopupRepository
-	Gateway domain.TopupGateway
-	Now     func() time.Time // nil = time.Now; diganti di test
+	Wallets      domain.WalletReader
+	Transactions domain.TransactionReader
+	Tx           domain.TxManager
+	Topups       domain.TopupRepository
+	Gateway      domain.TopupGateway
+	Now          func() time.Time // nil = time.Now; diganti di test
 }
 
 type Service struct {
-	wallets domain.WalletReader
-	tx      domain.TxManager
-	topups  domain.TopupRepository
-	gateway domain.TopupGateway
-	now     func() time.Time
+	wallets      domain.WalletReader
+	transactions domain.TransactionReader
+	tx           domain.TxManager
+	topups       domain.TopupRepository
+	gateway      domain.TopupGateway
+	now          func() time.Time
 }
 
 func NewService(d Deps) *Service {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Service{wallets: d.Wallets, tx: d.Tx, topups: d.Topups, gateway: d.Gateway, now: d.Now}
+	return &Service{wallets: d.Wallets, transactions: d.Transactions, tx: d.Tx, topups: d.Topups, gateway: d.Gateway, now: d.Now}
 }
 
 // GetBalance membaca saldo langsung dari DB (tanpa cache) agar selalu real-time setelah

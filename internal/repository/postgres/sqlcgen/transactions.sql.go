@@ -7,14 +7,15 @@ package sqlcgen
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const insertTransaction = `-- name: InsertTransaction :exec
-INSERT INTO transactions (wallet_id, merchant_id, payment_request_id, type, amount, balance_after, reference_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO transactions (wallet_id, merchant_id, payment_request_id, type, amount, balance_after, reference_id, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp())
 `
 
 type InsertTransactionParams struct {
@@ -27,6 +28,10 @@ type InsertTransactionParams struct {
 	ReferenceID      *uuid.UUID
 }
 
+// created_at = clock_timestamp() (bukan default now() = waktu MULAI tx): INSERT ledger selalu
+// terjadi setelah wallet terkunci, jadi urutan created_at per wallet = urutan lock = urutan
+// balance_after. Dengan now(), tx yang mulai lebih dulu tetapi mendapat lock belakangan
+// tercatat "lebih lama" padahal saldonya lebih baru — riwayat terbaru-dulu jadi tidak konsisten.
 func (q *Queries) InsertTransaction(ctx context.Context, arg InsertTransactionParams) error {
 	_, err := q.db.Exec(ctx, insertTransaction,
 		arg.WalletID,
@@ -38,4 +43,84 @@ func (q *Queries) InsertTransaction(ctx context.Context, arg InsertTransactionPa
 		arg.ReferenceID,
 	)
 	return err
+}
+
+const listWalletTransactions = `-- name: ListWalletTransactions :many
+SELECT t.id, t.wallet_id, t.merchant_id, t.payment_request_id, t.type, t.amount, t.balance_after, t.reference_id, t.created_at, cp.wallet_id AS counterparty_wallet_id
+FROM transactions t
+LEFT JOIN LATERAL (
+    SELECT p.wallet_id
+    FROM transactions p
+    WHERE t.type IN ('transfer_in', 'transfer_out')
+      AND p.reference_id = t.reference_id
+      AND p.type IN ('transfer_in', 'transfer_out')
+      AND p.wallet_id <> t.wallet_id
+    LIMIT 1
+) cp ON true
+WHERE t.wallet_id = $1
+  AND (cardinality($2::text[]) = 0 OR t.type = ANY($2::text[]))
+  AND ($3::timestamptz IS NULL OR t.created_at >= $3)
+  AND ($4::timestamptz IS NULL OR t.created_at < $4)
+  AND ($5::timestamptz IS NULL OR (t.created_at, t.id) < ($5, $6::uuid))
+ORDER BY t.created_at DESC, t.id DESC
+LIMIT $7
+`
+
+type ListWalletTransactionsParams struct {
+	WalletID *uuid.UUID
+	Types    []string
+	FromTime *time.Time
+	ToTime   *time.Time
+	CursorAt *time.Time
+	CursorID uuid.UUID
+	RowLimit int32
+}
+
+type ListWalletTransactionsRow struct {
+	Transaction          Transaction
+	CounterpartyWalletID *uuid.UUID
+}
+
+// Riwayat wallet, terbaru dulu, keyset pagination (created_at, id) — memakai index
+// idx_transactions_wallet_id (wallet_id, created_at DESC); id hanya pemecah seri.
+// Filter opsional: types kosong = semua; [from_time, to_time); cursor_at NULL = halaman pertama.
+// Lawan transaksi transfer = wallet di baris pasangan (reference_id sama, wallet lain);
+// LATERAL ... LIMIT 1 menjamin satu baris per entri walau data pasangan tidak wajar.
+func (q *Queries) ListWalletTransactions(ctx context.Context, arg ListWalletTransactionsParams) ([]ListWalletTransactionsRow, error) {
+	rows, err := q.db.Query(ctx, listWalletTransactions,
+		arg.WalletID,
+		arg.Types,
+		arg.FromTime,
+		arg.ToTime,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWalletTransactionsRow{}
+	for rows.Next() {
+		var i ListWalletTransactionsRow
+		if err := rows.Scan(
+			&i.Transaction.ID,
+			&i.Transaction.WalletID,
+			&i.Transaction.MerchantID,
+			&i.Transaction.PaymentRequestID,
+			&i.Transaction.Type,
+			&i.Transaction.Amount,
+			&i.Transaction.BalanceAfter,
+			&i.Transaction.ReferenceID,
+			&i.Transaction.CreatedAt,
+			&i.CounterpartyWalletID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

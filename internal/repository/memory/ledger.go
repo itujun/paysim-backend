@@ -33,8 +33,9 @@ type Ledger struct {
 }
 
 var (
-	_ domain.TxManager    = (*Ledger)(nil)
-	_ domain.WalletReader = (*Ledger)(nil)
+	_ domain.TxManager         = (*Ledger)(nil)
+	_ domain.WalletReader      = (*Ledger)(nil)
+	_ domain.TransactionReader = (*Ledger)(nil)
 
 	errTxClosed        = errors.New("memory: transaksi sudah selesai")
 	errNegativeBalance = errors.New("memory: melanggar CHECK (balance >= 0)")
@@ -88,6 +89,58 @@ func (l *Ledger) walletOf(userID uuid.UUID) (domain.Wallet, error) {
 		}
 	}
 	return domain.Wallet{}, domain.ErrWalletNotFound
+}
+
+// ListByWallet meniru ListWalletTransactions: filter, urut (created_at, id) DESC, keyset, limit,
+// dan lawan transaksi transfer dari baris pasangan (reference_id sama, wallet lain).
+func (l *Ledger) ListByWallet(ctx context.Context, walletID uuid.UUID, f domain.TransactionFilter) ([]domain.WalletTransaction, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	var out []domain.WalletTransaction
+	for _, t := range l.entries {
+		if t.WalletID == nil || *t.WalletID != walletID ||
+			(len(f.Types) > 0 && !slices.Contains(f.Types, t.Type)) ||
+			(f.From != nil && t.CreatedAt.Before(*f.From)) ||
+			(f.To != nil && !t.CreatedAt.Before(*f.To)) ||
+			(f.After != nil && compareKey(t.CreatedAt, t.ID, f.After.CreatedAt, f.After.ID) >= 0) {
+			continue
+		}
+		out = append(out, domain.WalletTransaction{Transaction: t, CounterpartyWalletID: l.counterparty(t)})
+	}
+	slices.SortFunc(out, func(a, b domain.WalletTransaction) int { return compareKey(b.CreatedAt, b.ID, a.CreatedAt, a.ID) })
+	if len(out) > f.Limit {
+		out = out[:f.Limit]
+	}
+	return out, nil
+}
+
+// compareKey membandingkan (created_at, id) seperti row comparison Postgres (uuid = memcmp).
+func compareKey(at1 time.Time, id1 uuid.UUID, at2 time.Time, id2 uuid.UUID) int {
+	if c := at1.Compare(at2); c != 0 {
+		return c
+	}
+	return bytes.Compare(id1[:], id2[:])
+}
+
+// counterparty: pemanggil memegang mu.
+func (l *Ledger) counterparty(t domain.Transaction) *uuid.UUID {
+	isTransfer := func(typ domain.TransactionType) bool {
+		return typ == domain.TransactionTransferIn || typ == domain.TransactionTransferOut
+	}
+	if !isTransfer(t.Type) || t.ReferenceID == nil {
+		return nil
+	}
+	for _, p := range l.entries {
+		if isTransfer(p.Type) && p.ReferenceID != nil && *p.ReferenceID == *t.ReferenceID &&
+			p.WalletID != nil && *p.WalletID != *t.WalletID {
+			return new(*p.WalletID)
+		}
+	}
+	return nil
 }
 
 // txScope adalah Repos milik satu WithinTx. Selama tx berjalan mu sudah dipegang WithinTx,
@@ -171,7 +224,9 @@ func (s *txScope) Insert(_ context.Context, t domain.Transaction) error {
 			return errWalletFK
 		}
 	}
-	t.ID, t.CreatedAt = uuid.Must(uuid.NewV7()), time.Now()
+	// Presisi mikrodetik seperti TIMESTAMPTZ: entri beruntun bisa ber-created_at sama, sehingga
+	// pemecah seri (id) di pagination ikut teruji.
+	t.ID, t.CreatedAt = uuid.Must(uuid.NewV7()), time.Now().Truncate(time.Microsecond)
 	s.l.entries = append(s.l.entries, t)
 	return nil
 }
@@ -205,4 +260,16 @@ func (l *Ledger) EntriesOf(walletID uuid.UUID) []domain.Transaction {
 	return slices.DeleteFunc(slices.Clone(l.entries), func(t domain.Transaction) bool {
 		return t.WalletID == nil || *t.WalletID != walletID
 	})
+}
+
+// SetCreatedAt meniru UPDATE transactions.created_at (mis. memaksa created_at kembar untuk
+// menguji pemecah seri pagination). No-op jika entri tidak ada.
+func (l *Ledger) SetCreatedAt(entryID uuid.UUID, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.entries {
+		if l.entries[i].ID == entryID {
+			l.entries[i].CreatedAt = at
+		}
+	}
 }

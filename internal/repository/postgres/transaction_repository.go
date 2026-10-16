@@ -3,6 +3,10 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"math"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/itujun/paysim-backend/internal/domain"
 	"github.com/itujun/paysim-backend/internal/repository/postgres/sqlcgen"
@@ -36,4 +40,69 @@ func toInsertTransactionParams(t domain.Transaction) sqlcgen.InsertTransactionPa
 		BalanceAfter:     fromMoney(t.BalanceAfter),
 		ReferenceID:      t.ReferenceID,
 	}
+}
+
+// TransactionReader: riwayat ledger di luar transaksi (baca saja, tanpa lock).
+type TransactionReader struct {
+	q *sqlcgen.Queries
+}
+
+var _ domain.TransactionReader = TransactionReader{}
+
+func NewTransactionReader(pool *pgxpool.Pool) TransactionReader {
+	return TransactionReader{q: sqlcgen.New(pool)}
+}
+
+func (r TransactionReader) ListByWallet(ctx context.Context, walletID uuid.UUID, f domain.TransactionFilter) ([]domain.WalletTransaction, error) {
+	if f.Limit <= 0 || f.Limit > math.MaxInt32 {
+		return nil, fmt.Errorf("postgres: list transactions: limit %d di luar rentang", f.Limit)
+	}
+	arg := sqlcgen.ListWalletTransactionsParams{
+		WalletID: &walletID,
+		Types:    make([]string, len(f.Types)),
+		FromTime: f.From,
+		ToTime:   f.To,
+		RowLimit: int32(f.Limit), //nolint:gosec // G115: rentang dicek di atas
+	}
+	for i, t := range f.Types {
+		arg.Types[i] = string(t)
+	}
+	if f.After != nil {
+		arg.CursorAt, arg.CursorID = &f.After.CreatedAt, f.After.ID
+	}
+	rows, err := r.q.ListWalletTransactions(ctx, arg)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list transactions: %w", err)
+	}
+	out := make([]domain.WalletTransaction, len(rows))
+	for i, row := range rows {
+		t, err := toDomainTransaction(row.Transaction)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = domain.WalletTransaction{Transaction: t, CounterpartyWalletID: row.CounterpartyWalletID}
+	}
+	return out, nil
+}
+
+func toDomainTransaction(r sqlcgen.Transaction) (domain.Transaction, error) {
+	amount, err := toMoney(r.Amount)
+	if err != nil {
+		return domain.Transaction{}, fmt.Errorf("postgres: transaction %s amount: %w", r.ID, err)
+	}
+	balance, err := toMoney(r.BalanceAfter)
+	if err != nil {
+		return domain.Transaction{}, fmt.Errorf("postgres: transaction %s balance_after: %w", r.ID, err)
+	}
+	return domain.Transaction{
+		ID:               r.ID,
+		WalletID:         r.WalletID,
+		MerchantID:       r.MerchantID,
+		PaymentRequestID: r.PaymentRequestID,
+		Type:             domain.TransactionType(r.Type),
+		Amount:           amount,
+		BalanceAfter:     balance,
+		ReferenceID:      r.ReferenceID,
+		CreatedAt:        r.CreatedAt,
+	}, nil
 }

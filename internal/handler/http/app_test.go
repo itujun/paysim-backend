@@ -55,7 +55,7 @@ func newTestAppWith(t *testing.T, opts appOptions) *testApp {
 
 	gateway := &stubGateway{}
 	logCore, logs := observer.New(zap.DebugLevel)
-	walletSvc := wallet.NewService(wallet.Deps{Wallets: ledger, Tx: ledger, Topups: ledger.Topups(), Gateway: gateway})
+	walletSvc := wallet.NewService(wallet.Deps{Wallets: ledger, Transactions: ledger, Tx: ledger, Topups: ledger.Topups(), Gateway: gateway})
 
 	svc, err := auth.NewService(auth.Deps{Users: users, RefreshTokens: refresh, Hasher: hasher, Tokens: tokens},
 		auth.Config{RefreshTTL: 7 * 24 * time.Hour})
