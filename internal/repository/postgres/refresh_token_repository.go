@@ -2,10 +2,12 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/itujun/paysim-backend/internal/domain"
@@ -41,6 +43,9 @@ func (r *RefreshTokenRepository) Rotate(ctx context.Context, oldHash, nextHash s
 		sessionErr error
 	)
 	err := withTx(ctx, r.pool, func(q *sqlcgen.Queries) error {
+		if _, err := q.LockUserByRefreshTokenHash(ctx, oldHash); err != nil {
+			return notFound(err)
+		}
 		row, err := q.GetRefreshTokenWithOwnerForUpdate(ctx, oldHash)
 		if err != nil {
 			return notFound(err)
@@ -85,18 +90,41 @@ func (r *RefreshTokenRepository) RevokeFamily(ctx context.Context, familyID uuid
 	return nil
 }
 
+// RevokeFamilyByTokenHash & RevokeAllForUser mengunci baris users lebih dulu (serial dengan
+// Rotate milik user yang sama), lalu UPDATE membaca snapshot baru — token pengganti hasil rotasi
+// yang baru commit ikut tercabut. Pemilik tidak ada = tidak ada yang dicabut (idempoten).
 func (r *RefreshTokenRepository) RevokeFamilyByTokenHash(ctx context.Context, tokenHash string) error {
-	if err := r.q.RevokeRefreshTokenFamilyByHash(ctx, tokenHash); err != nil {
+	err := withUserLock(ctx, r.pool,
+		func(q *sqlcgen.Queries) (uuid.UUID, error) { return q.LockUserByRefreshTokenHash(ctx, tokenHash) },
+		func(q *sqlcgen.Queries) error { return q.RevokeRefreshTokenFamilyByHash(ctx, tokenHash) })
+	if err != nil {
 		return fmt.Errorf("postgres: revoke family by hash: %w", err)
 	}
 	return nil
 }
 
 func (r *RefreshTokenRepository) RevokeAllForUser(ctx context.Context, userID uuid.UUID) error {
-	if err := r.q.RevokeAllUserRefreshTokens(ctx, userID); err != nil {
+	err := withUserLock(ctx, r.pool,
+		func(q *sqlcgen.Queries) (uuid.UUID, error) { return q.LockUserByID(ctx, userID) },
+		func(q *sqlcgen.Queries) error { return q.RevokeAllUserRefreshTokens(ctx, userID) })
+	if err != nil {
 		return fmt.Errorf("postgres: revoke all user tokens: %w", err)
 	}
 	return nil
+}
+
+// withUserLock: satu tx — lock baris users, lalu revoke. Baris users tidak ada → no-op.
+func withUserLock(ctx context.Context, pool *pgxpool.Pool, lock func(*sqlcgen.Queries) (uuid.UUID, error), revoke func(*sqlcgen.Queries) error) error {
+	return withTx(ctx, pool, func(q *sqlcgen.Queries) error {
+		_, err := lock(q)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return revoke(q)
+	})
 }
 
 func toCreateParams(t domain.RefreshToken) sqlcgen.CreateRefreshTokenParams {

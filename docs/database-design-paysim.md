@@ -218,6 +218,8 @@ erDiagram
 | expires_at | TIMESTAMPTZ NOT NULL | |
 | revoked | BOOLEAN NOT NULL DEFAULT false | |
 
+*Aturan locking sesi:* rotasi refresh token, logout, dan logout-all mengunci baris `users` pemilik lebih dulu (`SELECT ... FOR NO KEY UPDATE`), baru membaca/mengubah `refresh_tokens` di statement berikutnya — urutan lock selalu `users → refresh_tokens`. Tanpa itu (READ COMMITTED) logout yang menunggu baris token yang sedang dirotasi tidak melihat token pengganti yang baru di-INSERT, sehingga sesi lolos dari logout.
+
 ## 4. DDL Lengkap
 
 ```sql
