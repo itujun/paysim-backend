@@ -14,6 +14,7 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 
+	"github.com/itujun/paysim-backend/internal/middleware"
 	"github.com/itujun/paysim-backend/internal/repository/memory"
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
 	"github.com/itujun/paysim-backend/internal/usecase/wallet"
@@ -29,7 +30,8 @@ type testApp struct {
 	ledger  *memory.Ledger // store wallet bersama: wallet hasil register ada di sini
 	refresh *memory.RefreshTokenRepository
 	tokens  *accesstoken.Manager
-	gateway *stubGateway // pengganti Midtrans; satu-satunya I/O eksternal
+	gateway *stubGateway             // pengganti Midtrans; satu-satunya I/O eksternal
+	idem    *memory.IdempotencyStore // pengganti Redis
 	logs    *observer.ObservedLogs
 }
 
@@ -54,6 +56,7 @@ func newTestAppWith(t *testing.T, opts appOptions) *testApp {
 	hasher := password.NewHasher(password.Params{Memory: 64, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32}, 0)
 
 	gateway := &stubGateway{}
+	idem := memory.NewIdempotencyStore(nil)
 	logCore, logs := observer.New(zap.DebugLevel)
 	walletSvc := wallet.NewService(wallet.Deps{Wallets: ledger, Transactions: ledger, Tx: ledger, Topups: ledger.Topups(), Gateway: gateway})
 
@@ -71,8 +74,11 @@ func newTestAppWith(t *testing.T, opts appOptions) *testApp {
 			Webhook:        NewWebhookHandler(walletSvc),
 			SimulatedTopup: opts.simulatedTopup,
 			Tokens:         tokens,
+			Idempotency: middleware.IdempotencyConfig{
+				Store: idem, ProcessingTTL: time.Minute, CompletedTTL: 24 * time.Hour,
+			},
 		}),
-		users: users, ledger: ledger, refresh: refresh, tokens: tokens, gateway: gateway, logs: logs,
+		users: users, ledger: ledger, refresh: refresh, tokens: tokens, gateway: gateway, idem: idem, logs: logs,
 	}
 }
 

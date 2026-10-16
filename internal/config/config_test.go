@@ -54,6 +54,9 @@ func TestLoad_Defaults(t *testing.T) {
 	if cfg.Features.SimulatedTopup || len(cfg.Warnings()) != 0 {
 		t.Errorf("top-up simulasi harus mati secara default: %+v warnings=%v", cfg.Features, cfg.Warnings())
 	}
+	if i := cfg.Idempotency; i.ProcessingTTL != 60*time.Second || i.CompletedTTL != 24*time.Hour {
+		t.Errorf("default idempotency tidak sesuai: %+v", i)
+	}
 	if m := cfg.Midtrans; m.Env != MidtransSandbox || m.IsProduction() || m.Timeout != 8*time.Second || m.NotificationURL != "" {
 		t.Errorf("default midtrans tidak sesuai: %+v", m)
 	}
@@ -100,6 +103,8 @@ func TestLoad_FailFast(t *testing.T) {
 		{"midtrans notification url relatif", map[string]string{"MIDTRANS_NOTIFICATION_URL": "/api/webhooks/midtrans"}},
 		{"midtrans timeout >= request timeout", map[string]string{"MIDTRANS_TIMEOUT": "10s"}},
 		{"midtrans timeout nol", map[string]string{"MIDTRANS_TIMEOUT": "0s"}},
+		{"idempotency processing ttl <= request timeout", map[string]string{"IDEMPOTENCY_PROCESSING_TTL": "10s"}},
+		{"idempotency completed ttl <= processing ttl", map[string]string{"IDEMPOTENCY_COMPLETED_TTL": "60s"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

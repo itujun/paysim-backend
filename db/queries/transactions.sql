@@ -6,6 +6,14 @@
 INSERT INTO transactions (wallet_id, merchant_id, payment_request_id, type, amount, balance_after, reference_id, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp());
 
+-- Backstop Idempotency-Key: entri dengan reference_id deterministik (UUIDv5 dari key) yang sudah
+-- ter-COMMIT. Dipanggil setelah wallet dikunci (READ COMMITTED: statement ini membaca commit tx
+-- yang lebih dulu memegang lock). Memakai idx_transactions_reference_id.
+-- name: GetWalletTransactionByReference :one
+SELECT * FROM transactions
+WHERE reference_id = @reference_id AND wallet_id = @wallet_id AND type = @type
+LIMIT 1;
+
 -- Riwayat wallet, terbaru dulu, keyset pagination (created_at, id) — memakai index
 -- idx_transactions_wallet_id (wallet_id, created_at DESC); id hanya pemecah seri.
 -- Filter opsional: types kosong = semua; [from_time, to_time); cursor_at NULL = halaman pertama.

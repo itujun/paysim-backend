@@ -151,6 +151,10 @@ func TestHistory_Postgres(t *testing.T) {
 	wallettest.RunHistorySuite(t, pgFixture)
 }
 
+func TestIdempotencySuite_Postgres(t *testing.T) {
+	wallettest.RunIdempotencySuite(t, pgFixture)
+}
+
 // Urutan lock harus ditentukan ORDER BY w.id, bukan rencana planner. Tanpa ORDER BY, urutan baris
 // mengikuti plan: Merge Join via wallets_user_id_key (urutan user_id, terlihat di DB lokal) atau
 // Bitmap Heap Scan (urutan fisik heap, terlihat di container). Pada data register biasa keduanya
@@ -196,7 +200,7 @@ func TestLockByIDs_NotBlockedByChildInsert(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = child.Rollback(ctx) }()
-	tp, err := domain.NewSimulatedTopup(w.ID, 10_000_00, time.Now())
+	tp, err := domain.NewSimulatedTopup(w.ID, 10_000_00, time.Now(), uuid.Must(uuid.NewV7()))
 	if err != nil {
 		t.Fatal(err)
 	}

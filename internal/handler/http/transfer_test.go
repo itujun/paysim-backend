@@ -11,14 +11,25 @@ import (
 
 	"github.com/itujun/paysim-backend/internal/domain"
 	"github.com/itujun/paysim-backend/internal/handler/http/response"
+	"github.com/itujun/paysim-backend/internal/middleware"
 )
 
 const transferPath = "/api/wallet/transfer"
 
+// postTransfer mengirim dengan Idempotency-Key baru (satu aksi = satu key). Untuk retry dengan key
+// tertentu pakai postTransferKey.
 func postTransfer(t *testing.T, h http.Handler, token, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	return postTransferKey(t, h, token, uuid.NewString(), body)
+}
+
+func postTransferKey(t *testing.T, h http.Handler, token, key, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, transferPath, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set(middleware.HeaderIdempotencyKey, key)
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}

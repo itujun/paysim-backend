@@ -13,6 +13,38 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getWalletTransactionByReference = `-- name: GetWalletTransactionByReference :one
+SELECT id, wallet_id, merchant_id, payment_request_id, type, amount, balance_after, reference_id, created_at FROM transactions
+WHERE reference_id = $1 AND wallet_id = $2 AND type = $3
+LIMIT 1
+`
+
+type GetWalletTransactionByReferenceParams struct {
+	ReferenceID *uuid.UUID
+	WalletID    *uuid.UUID
+	Type        string
+}
+
+// Backstop Idempotency-Key: entri dengan reference_id deterministik (UUIDv5 dari key) yang sudah
+// ter-COMMIT. Dipanggil setelah wallet dikunci (READ COMMITTED: statement ini membaca commit tx
+// yang lebih dulu memegang lock). Memakai idx_transactions_reference_id.
+func (q *Queries) GetWalletTransactionByReference(ctx context.Context, arg GetWalletTransactionByReferenceParams) (Transaction, error) {
+	row := q.db.QueryRow(ctx, getWalletTransactionByReference, arg.ReferenceID, arg.WalletID, arg.Type)
+	var i Transaction
+	err := row.Scan(
+		&i.ID,
+		&i.WalletID,
+		&i.MerchantID,
+		&i.PaymentRequestID,
+		&i.Type,
+		&i.Amount,
+		&i.BalanceAfter,
+		&i.ReferenceID,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertTransaction = `-- name: InsertTransaction :exec
 INSERT INTO transactions (wallet_id, merchant_id, payment_request_id, type, amount, balance_after, reference_id, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp())

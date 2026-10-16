@@ -51,3 +51,7 @@ func TestTopupSuite_Memory(t *testing.T) {
 func TestHistorySuite_Memory(t *testing.T) {
 	wallettest.RunHistorySuite(t, memoryFixture)
 }
+
+func TestIdempotencySuite_Memory(t *testing.T) {
+	wallettest.RunIdempotencySuite(t, memoryFixture)
+}

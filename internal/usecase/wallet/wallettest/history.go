@@ -57,7 +57,7 @@ func RunHistorySuite(t *testing.T, factory func(t *testing.T) repotest.WalletFix
 		w := f.SeedWallet(t, 0)
 		svc := newService(f)
 		for i, err := range runParallel(t, f, n, func(ctx context.Context, _ int) error {
-			_, err := svc.SimulateTopup(ctx, wallet.TopupInput{UserID: w.UserID, Amount: amount})
+			_, err := svc.SimulateTopup(ctx, wallet.SimulateTopupInput{UserID: w.UserID, Amount: amount, ReferenceID: uuid.Must(uuid.NewV7())})
 			return err
 		}) {
 			if err != nil {
@@ -84,7 +84,7 @@ func RunHistorySuite(t *testing.T, factory func(t *testing.T) repotest.WalletFix
 		w := f.SeedWallet(t, 0)
 		svc := newService(f)
 		for range n {
-			if _, err := svc.SimulateTopup(context.Background(), wallet.TopupInput{UserID: w.UserID, Amount: 10_000_00}); err != nil {
+			if _, err := svc.SimulateTopup(context.Background(), wallet.SimulateTopupInput{UserID: w.UserID, Amount: 10_000_00, ReferenceID: uuid.Must(uuid.NewV7())}); err != nil {
 				t.Fatal(err)
 			}
 		}

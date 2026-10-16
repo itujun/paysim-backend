@@ -143,6 +143,10 @@ func isSet(id *uuid.UUID) bool { return id != nil && *id != uuid.Nil }
 type TransactionRepository interface {
 	// Insert menyimpan entri baru; ditolak jika t.Validate() gagal.
 	Insert(ctx context.Context, t Transaction) error
+	// FindByReference mencari entri wallet bertipe typ dengan reference_id ref (backstop
+	// Idempotency-Key: operasi yang sudah ter-COMMIT). ErrNotFound jika tidak ada. Dipanggil
+	// SETELAH wallet dikunci, sehingga commit tx lain dengan reference sama sudah terlihat.
+	FindByReference(ctx context.Context, walletID uuid.UUID, typ TransactionType, ref uuid.UUID) (Transaction, error)
 }
 
 // TransactionCursor: posisi keyset riwayat — entri terakhir halaman sebelumnya. Halaman berikutnya

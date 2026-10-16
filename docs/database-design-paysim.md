@@ -391,18 +391,42 @@ Constraint `balance >= 0` di level database (Bagian 4) adalah lapisan pertahanan
 
 ## 6. Desain Redis — Idempotency-Key
 
+*Direvisi sebelum T2.5 (desain awal `idempotency:{endpoint}:{key}` tanpa pemilik dan tanpa hash payload — user lain dengan key sama bisa membaca response orang lain, dan payload berbeda dengan key sama diam-diam dibalas response lama).*
+
 ```
-Key:   idempotency:{endpoint}:{idempotency_key}
-Value: JSON { status: "processing" | "completed", response_code, response_body }
-TTL:   24 jam
+Key:    idempotency:{user_id}:{endpoint}:{idempotency_key}
+Value:  hash Redis { status: processing | completed, token, hash, code?, ctype?, body? }
+TTL:    processing IDEMPOTENCY_PROCESSING_TTL (60s, wajib > HTTP_REQUEST_TIMEOUT),
+        completed IDEMPOTENCY_COMPLETED_TTL (24h)
 ```
 
+- **`user_id`** = pemilik dari `Principal` (JWT). Untuk Payment API merchant (Fase 2) = user pemilik merchant dari API key. Tanpa pemilik di key, dua user dengan key sama saling bentrok/membaca response.
+- **`endpoint`** = nama tetap per route (`wallet.transfer`, `wallet.topup_simulated`, `payment.refund`), bukan path mentah.
+- **`idempotency_key`** = header `Idempotency-Key` (**wajib**), 1–255 karakter ASCII terlihat; kosong/format salah → `400 VALIDATION_ERROR`.
+- **`hash`** = SHA-256 body JSON **ter-kanonikalisasi** (decode generik lalu marshal ulang, angka dipertahankan lewat `json.Number`): spasi & urutan key tidak memengaruhi hash; nilai atau field yang berbeda memengaruhi. Body bukan JSON valid di-hash mentah (handler menolak 400, key dilepas). Generik di middleware, bukan per DTO — satu implementasi untuk semua endpoint.
+- **`token`** = nilai acak per request, agar hanya pemilik `processing` yang boleh menyelesaikan/menghapus key — request yang sudah melewati TTL tidak menimpa milik request lain.
+- Setiap operasi = **satu skrip Lua** (atomik): Begin (`EXISTS` → `HGETALL` atau `HSET` + `PEXPIRE` — setara `SET NX` sekaligus membaca state lama), Complete & Release (cek `token` lalu `HSET`/`DEL`). Implementasi `internal/repository/redis/idempotency.go`, kontrak `repotest.RunIdempotencyStoreContract` (memory + Redis asli).
+
+Endpoint yang dicakup: `POST /api/wallet/transfer`, `POST /api/wallet/topup/simulated`, refund (Fase 2); create-payment (Fase 2, PRD US3.4) memakai pola yang sama. `POST /api/wallet/topup` (Midtrans) tidak dicakup — retry hanya membuat top-up `pending` baru tanpa saldo berpindah (dibatasi rate limit T4.2).
+
 Alur:
-1. Request masuk dengan header `Idempotency-Key`.
-2. `SET key value NX` (atomic — mencegah race condition antara dua request dengan key sama yang datang bersamaan). Kalau gagal (key sudah ada):
-   - status `completed` → langsung kembalikan `response_body` yang tersimpan, tanpa proses ulang.
-   - status `processing` → ada request lain untuk key yang sama sedang berjalan, kembalikan `409 Conflict`.
-3. Kalau `SET NX` berhasil → proses request seperti biasa, lalu `SET` ulang key dengan status `completed` + response yang dihasilkan.
+1. Validasi header → hitung `hash` → Begin (ambil key bila belum ada, status `processing`).
+2. Key sudah ada:
+   - `hash` berbeda → `422 IDEMPOTENCY_KEY_REUSED` (berlaku untuk `processing` maupun `completed`).
+   - `processing` → `409 IDEMPOTENCY_IN_PROGRESS`.
+   - `completed` → kembalikan `code` + `ctype` + `body` tersimpan tanpa memproses ulang (header `Idempotent-Replayed: true`, `Cache-Control: no-store`).
+3. Key diambil request ini → proses dengan `reference_id` deterministik (lihat bawah). Hasil:
+   - **Deterministik (2xx, 422)** → Complete: status `completed` + `code`/`ctype`/`body`, TTL 24 jam (hanya bila `token` masih milik request ini).
+   - **Tidak deterministik (400 isi body, 403, 404, 409, 499, 503, 500, panic)** → Release (bila `token` cocok) agar klien bisa mengulang; kondisi seperti akun nonaktif/penerima tidak ada bisa berubah.
+   - Complete/Release memakai ctx terpisah (`WithoutCancel` + 3 dtk): tetap jalan walau client sudah pergi (499). Gagal → dicatat (`c.Error`); key kedaluwarsa sendiri, response yang gagal disimpan tetap aman lewat backstop.
+4. Redis tidak terjangkau → `503` (fail closed); mutasi uang tidak dijalankan tanpa gerbang.
+
+**Backstop di DB — `reference_id = UUIDv5(namespace PaySim, user_id + ":" + endpoint + ":" + idempotency_key)`.** Redis bisa kehilangan state *setelah* COMMIT (restart tanpa persistence, eviction, key `processing` kedaluwarsa saat respons hilang di jaringan). Retry dengan key sama lalu menghasilkan `reference_id` yang sama dan dicek **di dalam tx, setelah lock wallet pemilik** (lock menyerialkan dua retry serentak, statement sesudahnya membaca hasil commit yang lain):
+- Transfer (`GetWalletTransactionByReference`, index `idx_transactions_reference_id`): `transfer_out` milik pengirim dengan `reference_id` sama sudah ada → tanpa debit baru; response direkonstruksi (`amount`, `balance_after` dari baris ledger, tujuan dari request) → 201 identik byte demi byte. `transfer_in` tujuan tidak ada (tujuan beda) atau `amount` beda → `422 IDEMPOTENCY_KEY_REUSED`. Dicek **sebelum** cek akun nonaktif/saldo: retry operasi yang sudah sukses tetap mendapat hasilnya. **Terbukti wajib setelah lock**: cek dipindah sebelum `LockByIDs` → 20 retry serentak di Postgres mendebit lebih dari sekali (memory tidak bisa melihatnya — mutex global).
+- Top-up simulasi: `topups.order_id = "SIM-" + hex(reference_id)` (sudah `UNIQUE`); `id` tetap UUIDv7, ledger tetap `reference_id = topups.id`. Setelah lock wallet, `LockTopupByOrderID`: order sudah ada → kembalikan top-up itu tanpa credit baru (nominal beda → 422).
+- Refund (Fase 2): pola sama di tabel `refunds`.
+
+**Header wajib** di semua endpoint yang dicakup (diputuskan user): kosong → `400 VALIDATION_ERROR` (sebelum menyentuh Redis/DB). Klien membuat satu UUID per *aksi* user (bukan per percobaan ulang) dan memakai ulang key yang sama saat retry.
 
 ## 7. Urutan Migrasi
 

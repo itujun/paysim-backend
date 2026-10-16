@@ -77,13 +77,20 @@ func NewTopup(walletID uuid.UUID, amount Money, now time.Time) (Topup, error) {
 }
 
 // NewSimulatedTopup membuat top-up simulasi pending (langsung di-Apply success oleh usecase).
-// OrderID "SIM-" + 32 hex (36 karakter): tidak pernah bentrok dengan order_id Midtrans (UUID
-// berstrip) dan langsung terbaca sebagai simulasi di DB/log.
-func NewSimulatedTopup(walletID uuid.UUID, amount Money, now time.Time) (Topup, error) {
-	return newTopup(walletID, amount, now, TopupSourceSimulated, func(id uuid.UUID) string {
-		return "SIM-" + hex.EncodeToString(id[:])
+// OrderID "SIM-" + 32 hex reference (36 karakter): reference = UUIDv5 Idempotency-Key, sehingga
+// retry dengan key sama menghasilkan order_id sama — UNIQUE topups.order_id menjadi backstop bila
+// state Redis hilang. Tidak pernah bentrok dengan order_id Midtrans (UUID berstrip). ID tetap UUIDv7.
+func NewSimulatedTopup(walletID uuid.UUID, amount Money, now time.Time, ref uuid.UUID) (Topup, error) {
+	if ref == uuid.Nil {
+		return Topup{}, errors.New("domain: reference top-up simulasi kosong")
+	}
+	return newTopup(walletID, amount, now, TopupSourceSimulated, func(uuid.UUID) string {
+		return SimulatedOrderID(ref)
 	})
 }
+
+// SimulatedOrderID: order_id top-up simulasi untuk reference ref.
+func SimulatedOrderID(ref uuid.UUID) string { return "SIM-" + hex.EncodeToString(ref[:]) }
 
 // dbTime: presisi TIMESTAMPTZ (mikrodetik). Waktu entitas dibulatkan di sini agar nilai yang
 // dikembalikan ke klien sama persis dengan yang tersimpan — response pertama dan pembacaan

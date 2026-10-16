@@ -31,7 +31,7 @@ func (e *historyEnv) activity(t *testing.T) (domain.Wallet, domain.Wallet) {
 	ctx := context.Background()
 	a := e.ledger.AddWallet(uuid.Must(uuid.NewV7()), 0)
 	b := e.ledger.AddWallet(uuid.Must(uuid.NewV7()), 100_000_00)
-	if _, err := e.svc.SimulateTopup(ctx, TopupInput{UserID: a.UserID, Amount: 50_000_00}); err != nil {
+	if _, err := e.svc.SimulateTopup(ctx, SimulateTopupInput{UserID: a.UserID, Amount: 50_000_00, ReferenceID: uuid.Must(uuid.NewV7())}); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 3 {

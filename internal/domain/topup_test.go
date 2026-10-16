@@ -94,13 +94,21 @@ func TestTopupApply(t *testing.T) {
 func TestNewSimulatedTopup(t *testing.T) {
 	walletID := uuid.Must(uuid.NewV7())
 	now := time.Date(2026, 10, 16, 5, 0, 0, 0, time.UTC)
-	tp, err := NewSimulatedTopup(walletID, 50_000_00, now)
+	ref := uuid.Must(uuid.NewV7())
+	tp, err := NewSimulatedTopup(walletID, 50_000_00, now, ref)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantOrder := "SIM-" + strings.ReplaceAll(tp.ID.String(), "-", "")
-	if tp.OrderID != wantOrder || len(tp.OrderID) != 36 {
-		t.Errorf("OrderID = %q; want %q (36 karakter)", tp.OrderID, wantOrder)
+	// order_id dari reference (deterministik dari Idempotency-Key), bukan dari ID baris.
+	wantOrder := "SIM-" + strings.ReplaceAll(ref.String(), "-", "")
+	if tp.OrderID != wantOrder || len(tp.OrderID) != 36 || tp.ID == ref {
+		t.Errorf("OrderID = %q, ID = %s; want %q (36 karakter) dan ID UUIDv7 baru", tp.OrderID, tp.ID, wantOrder)
+	}
+	if again, _ := NewSimulatedTopup(walletID, 50_000_00, now, ref); again.OrderID != tp.OrderID || again.ID == tp.ID {
+		t.Errorf("reference sama: order_id %q vs %q (harus sama), ID harus beda", again.OrderID, tp.OrderID)
+	}
+	if _, err := NewSimulatedTopup(walletID, 50_000_00, now, uuid.Nil); err == nil {
+		t.Error("reference kosong diterima")
 	}
 	if tp.Source != TopupSourceSimulated || tp.Status != TopupPending || tp.WalletID != walletID || tp.Amount != 50_000_00 {
 		t.Errorf("topup = %+v", tp)
@@ -108,7 +116,7 @@ func TestNewSimulatedTopup(t *testing.T) {
 	if mt, _ := NewTopup(walletID, 50_000_00, now); mt.Source != TopupSourceMidtrans {
 		t.Errorf("NewTopup source = %q; want midtrans", mt.Source)
 	}
-	if _, err := NewSimulatedTopup(walletID, 10_000_50, now); !errors.Is(err, ErrTopupNotWhole) {
+	if _, err := NewSimulatedTopup(walletID, 10_000_50, now, ref); !errors.Is(err, ErrTopupNotWhole) {
 		t.Errorf("err = %v; want ErrTopupNotWhole", err)
 	}
 }

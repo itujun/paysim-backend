@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/itujun/paysim-backend/internal/domain"
 	"github.com/itujun/paysim-backend/internal/repository/repotest"
 	"github.com/itujun/paysim-backend/internal/usecase/wallet"
@@ -136,7 +138,7 @@ func RunTopupSuite(t *testing.T, factory func(t *testing.T) repotest.WalletFixtu
 			if i < settles {
 				return svc.HandleTopupNotification(ctx, notification(pending[i], domain.TopupSuccess, "settlement"))
 			}
-			_, err := svc.SimulateTopup(ctx, wallet.TopupInput{UserID: w.UserID, Amount: amount})
+			_, err := svc.SimulateTopup(ctx, wallet.SimulateTopupInput{UserID: w.UserID, Amount: amount, ReferenceID: uuid.Must(uuid.NewV7())})
 			return err
 		}) {
 			if err != nil {
@@ -159,7 +161,7 @@ func RunTopupSuite(t *testing.T, factory func(t *testing.T) repotest.WalletFixtu
 		w := f.SeedWallet(t, 0)
 		svc := newService(f)
 		for i, err := range runParallel(t, f, n, func(ctx context.Context, _ int) error {
-			_, err := svc.SimulateTopup(ctx, wallet.TopupInput{UserID: w.UserID, Amount: amount})
+			_, err := svc.SimulateTopup(ctx, wallet.SimulateTopupInput{UserID: w.UserID, Amount: amount, ReferenceID: uuid.Must(uuid.NewV7())})
 			return err
 		}) {
 			if err != nil {
@@ -203,7 +205,7 @@ func RunTopupSuite(t *testing.T, factory func(t *testing.T) repotest.WalletFixtu
 	t.Run("simulasi overflow → rollback termasuk baris topups", func(t *testing.T) {
 		f := factory(t)
 		w := f.SeedWallet(t, nearMax)
-		_, err := newService(f).SimulateTopup(context.Background(), wallet.TopupInput{UserID: w.UserID, Amount: amount})
+		_, err := newService(f).SimulateTopup(context.Background(), wallet.SimulateTopupInput{UserID: w.UserID, Amount: amount, ReferenceID: uuid.Must(uuid.NewV7())})
 		if !errors.Is(err, domain.ErrMoneyOverflow) {
 			t.Fatalf("err = %v; want ErrMoneyOverflow", err)
 		}

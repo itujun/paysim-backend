@@ -24,7 +24,16 @@ type RouterDeps struct {
 	// false → route tidak ada sama sekali (404 natural), bukan handler yang menolak.
 	SimulatedTopup bool
 	Tokens         middleware.TokenVerifier
+	// Idempotency: store + TTL untuk endpoint mutasi uang (header Idempotency-Key wajib).
+	Idempotency middleware.IdempotencyConfig
 }
+
+// Nama endpoint di key Idempotency (idempotency:{user_id}:{endpoint}:{key}) — bagian dari
+// reference_id UUIDv5 yang tercatat di ledger, JANGAN diganti setelah dipakai.
+const (
+	idemTransfer       = "wallet.transfer"
+	idemSimulatedTopup = "wallet.topup_simulated"
+)
 
 // NewRouter merakit middleware global dan seluruh route API.
 // Semua route publik berada di bawah /api agar cocok dengan reverse proxy Caddy.
@@ -81,12 +90,12 @@ func NewRouter(d RouterDeps) *gin.Engine {
 	walletGroup := authed.Group("/wallet", middleware.RequireRole(domain.RoleUser))
 	{
 		walletGroup.GET("/balance", d.Wallet.Balance)
-		walletGroup.POST("/transfer", d.Wallet.Transfer)
+		walletGroup.POST("/transfer", middleware.Idempotency(d.Idempotency, idemTransfer), d.Wallet.Transfer)
 		walletGroup.POST("/topup", d.Wallet.Topup)
 		walletGroup.GET("/topups/:id", d.Wallet.GetTopup)
 		walletGroup.GET("/transactions", d.Wallet.ListTransactions)
 		if d.SimulatedTopup {
-			walletGroup.POST("/topup/simulated", d.Wallet.SimulateTopup)
+			walletGroup.POST("/topup/simulated", middleware.Idempotency(d.Idempotency, idemSimulatedTopup), d.Wallet.SimulateTopup)
 		}
 	}
 

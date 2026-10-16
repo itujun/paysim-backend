@@ -8,16 +8,29 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/itujun/paysim-backend/internal/domain"
 	"github.com/itujun/paysim-backend/internal/handler/http/response"
+	"github.com/itujun/paysim-backend/internal/middleware"
 )
 
 const simulatePath = "/api/wallet/topup/simulated"
 
+// postSimulate mengirim dengan Idempotency-Key baru (satu aksi = satu key). Untuk retry dengan key
+// tertentu pakai postSimulateKey.
 func postSimulate(t *testing.T, h http.Handler, token, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	return postSimulateKey(t, h, token, uuid.NewString(), body)
+}
+
+func postSimulateKey(t *testing.T, h http.Handler, token, key, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, simulatePath, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set(middleware.HeaderIdempotencyKey, key)
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}

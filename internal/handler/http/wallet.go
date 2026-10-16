@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -22,7 +23,7 @@ type WalletService interface {
 	Transfer(ctx context.Context, in wallet.TransferInput) (wallet.TransferResult, error)
 	CreateTopup(ctx context.Context, in wallet.TopupInput) (wallet.TopupResult, error)
 	GetTopup(ctx context.Context, userID, topupID uuid.UUID) (wallet.TopupResult, error)
-	SimulateTopup(ctx context.Context, in wallet.TopupInput) (wallet.TopupResult, error)
+	SimulateTopup(ctx context.Context, in wallet.SimulateTopupInput) (wallet.TopupResult, error)
 	ListTransactions(ctx context.Context, in wallet.HistoryInput) (wallet.HistoryResult, error)
 }
 
@@ -87,21 +88,14 @@ type transferResponse struct {
 }
 
 // Transfer godoc: POST /api/wallet/transfer — transfer saldo ke wallet user lain (by wallet ID).
+// Header Idempotency-Key wajib (middleware.Idempotency); reference_id = UUIDv5 dari key itu.
 func (h *WalletHandler) Transfer(c *gin.Context) {
-	p, ok := middleware.PrincipalFrom(c)
+	p, ref, ok := principalAndReference(c, "Transfer")
 	if !ok {
-		_ = c.Error(errors.New("WalletHandler.Transfer dipasang tanpa middleware.Auth"))
-		response.InternalError(c)
 		return
 	}
 	var req transferRequest
 	if !bindJSON(c, &req) {
-		return
-	}
-	// TODO(T2.5): ReferenceID diturunkan dari Idempotency-Key, bukan dibuat baru per request.
-	ref, err := uuid.NewV7()
-	if err != nil {
-		writeWalletError(c, err)
 		return
 	}
 	res, err := h.svc.Transfer(c.Request.Context(), wallet.TransferInput{
@@ -228,20 +222,18 @@ func (h *WalletHandler) GetTopup(c *gin.Context) {
 }
 
 // SimulateTopup godoc: POST /api/wallet/topup/simulated — top-up instan TANPA pembayaran (jalur
-// cadangan demo). Route hanya didaftarkan bila ENABLE_SIMULATED_TOPUP=true.
+// cadangan demo). Route hanya didaftarkan bila ENABLE_SIMULATED_TOPUP=true. Header
+// Idempotency-Key wajib: retry dengan key sama tidak meng-credit dua kali.
 func (h *WalletHandler) SimulateTopup(c *gin.Context) {
-	p, ok := middleware.PrincipalFrom(c)
+	p, ref, ok := principalAndReference(c, "SimulateTopup")
 	if !ok {
-		_ = c.Error(errors.New("WalletHandler.SimulateTopup dipasang tanpa middleware.Auth"))
-		response.InternalError(c)
 		return
 	}
 	var req topupRequest
 	if !bindJSON(c, &req) {
 		return
 	}
-	// TODO(T2.5): Idempotency-Key — saat ini retry client = credit ganda.
-	res, err := h.svc.SimulateTopup(c.Request.Context(), wallet.TopupInput{UserID: p.UserID, Amount: req.Amount})
+	res, err := h.svc.SimulateTopup(c.Request.Context(), wallet.SimulateTopupInput{UserID: p.UserID, Amount: req.Amount, ReferenceID: ref})
 	if err != nil {
 		writeWalletError(c, err)
 		return
@@ -329,6 +321,19 @@ func (h *WalletHandler) ListTransactions(c *gin.Context) {
 	response.List(c, http.StatusOK, items, meta)
 }
 
+// principalAndReference: identitas (middleware.Auth) + reference_id (middleware.Idempotency).
+// Salah satunya hilang = bug wiring router → 500 + log, fail closed.
+func principalAndReference(c *gin.Context, handler string) (middleware.Principal, uuid.UUID, bool) {
+	p, okP := middleware.PrincipalFrom(c)
+	ref, okR := middleware.IdempotencyReference(c)
+	if !okP || !okR {
+		_ = c.Error(fmt.Errorf("WalletHandler.%s dipasang tanpa middleware.Auth/Idempotency", handler))
+		response.InternalError(c)
+		return middleware.Principal{}, uuid.Nil, false
+	}
+	return p, ref, true
+}
+
 // writeWalletError memetakan error usecase wallet ke HTTP. wallet.ErrWalletMissing & error tak
 // dikenal → 500 (dicatat ERROR lewat c.Error), detail tidak dibocorkan ke client.
 func writeWalletError(c *gin.Context, err error) {
@@ -342,6 +347,9 @@ func writeWalletError(c *gin.Context, err error) {
 		response.Error(c, http.StatusUnprocessableEntity, response.CodeSelfTransfer, "Tidak bisa transfer ke wallet sendiri")
 	case errors.Is(err, domain.ErrInsufficientBalance):
 		response.Error(c, http.StatusUnprocessableEntity, response.CodeInsufficientBalance, "Saldo tidak mencukupi")
+	case errors.Is(err, domain.ErrIdempotencyKeyReused): // backstop DB, setara 422 dari middleware
+		response.Error(c, http.StatusUnprocessableEntity, response.CodeIdempotencyKeyReused,
+			"Idempotency-Key sudah dipakai untuk request dengan isi berbeda")
 	case errors.Is(err, domain.ErrMoneyOverflow):
 		response.Error(c, http.StatusUnprocessableEntity, response.CodeBalanceLimitExceeded, "Nominal melebihi batas maksimum saldo wallet")
 	case errors.Is(err, domain.ErrAccountInactive):

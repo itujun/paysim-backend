@@ -21,13 +21,24 @@ const (
 )
 
 type Config struct {
-	App      AppConfig
-	HTTP     HTTPConfig
-	Postgres PostgresConfig
-	Redis    RedisConfig
-	Auth     AuthConfig
-	Midtrans MidtransConfig
-	Features FeatureConfig
+	App         AppConfig
+	HTTP        HTTPConfig
+	Postgres    PostgresConfig
+	Redis       RedisConfig
+	Auth        AuthConfig
+	Midtrans    MidtransConfig
+	Features    FeatureConfig
+	Idempotency IdempotencyConfig
+}
+
+// IdempotencyConfig: masa hidup state Idempotency-Key di Redis (database-design Bagian 6).
+type IdempotencyConfig struct {
+	// ProcessingTTL: batas status processing bila request mati di tengah jalan (crash/panic
+	// yang tidak sempat melepas key). Wajib > HTTP_REQUEST_TIMEOUT — request yang masih berjalan
+	// tidak boleh kehilangan key-nya ke retry.
+	ProcessingTTL time.Duration `env:"IDEMPOTENCY_PROCESSING_TTL" envDefault:"60s"`
+	// CompletedTTL: berapa lama response deterministik diputar ulang untuk retry.
+	CompletedTTL time.Duration `env:"IDEMPOTENCY_COMPLETED_TTL" envDefault:"24h"`
 }
 
 // FeatureConfig: fitur opsional yang default-nya mati di semua env.
@@ -152,6 +163,9 @@ func (c *Config) validate() error {
 	}
 	if c.Auth.AccessTTL <= 0 || c.Auth.RefreshTTL <= c.Auth.AccessTTL {
 		errs = append(errs, errors.New("JWT_ACCESS_TTL harus > 0 dan JWT_REFRESH_TTL harus > JWT_ACCESS_TTL"))
+	}
+	if c.Idempotency.ProcessingTTL <= c.HTTP.RequestTimeout || c.Idempotency.CompletedTTL <= c.Idempotency.ProcessingTTL {
+		errs = append(errs, errors.New("IDEMPOTENCY_PROCESSING_TTL harus > HTTP_REQUEST_TIMEOUT dan IDEMPOTENCY_COMPLETED_TTL harus > IDEMPOTENCY_PROCESSING_TTL"))
 	}
 	errs = append(errs, c.Midtrans.validate(c.HTTP.RequestTimeout)...)
 	return errors.Join(errs...)

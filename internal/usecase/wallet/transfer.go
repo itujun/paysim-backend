@@ -15,15 +15,15 @@ var (
 	ErrRecipientNotFound = errors.New("wallet: wallet tujuan tidak ditemukan")
 	ErrSelfTransfer      = errors.New("wallet: tidak bisa transfer ke wallet sendiri")
 	// errMissingReference: kesalahan pemanggil (handler/idempotency), bukan input klien → 500.
-	errMissingReference = errors.New("wallet: reference_id transfer kosong")
+	errMissingReference = errors.New("wallet: reference_id kosong")
 )
 
 type TransferInput struct {
 	FromUserID uuid.UUID // dari access token, bukan body request (anti-IDOR)
 	ToWalletID uuid.UUID
 	Amount     domain.Money
-	// ReferenceID menyatukan dua entri ledger transfer. Disuplai pemanggil agar Idempotency-Key
-	// (T2.5) bisa dipetakan ke reference yang sama tanpa mengubah usecase.
+	// ReferenceID menyatukan dua entri ledger transfer. Dari handler = UUIDv5 Idempotency-Key
+	// (domain.IdempotencyScope.Reference): retry dengan key sama → reference sama → backstop.
 	ReferenceID uuid.UUID
 }
 
@@ -39,6 +39,10 @@ type TransferResult struct {
 // + dua entri ledger (transfer_out & transfer_in, reference_id sama) dalam SATU transaksi.
 // Kedua wallet dikunci sekaligus lewat LockByIDs (urutan kanonik ID naik) — transfer A→B dan
 // B→A yang bersamaan tidak bisa deadlock. Gagal di langkah mana pun = rollback total.
+//
+// Backstop Idempotency-Key: bila transfer dengan ReferenceID yang sama sudah ter-COMMIT (Redis
+// kehilangan state setelah COMMIT), hasil lama dikembalikan tanpa debit baru; ReferenceID sama
+// dengan nominal/tujuan berbeda → domain.ErrIdempotencyKeyReused.
 func (s *Service) Transfer(ctx context.Context, in TransferInput) (TransferResult, error) {
 	if err := validateTransfer(in); err != nil {
 		return TransferResult{}, err
@@ -66,6 +70,18 @@ func (s *Service) Transfer(ctx context.Context, in TransferInput) (TransferResul
 		switch {
 		case sender == nil || recipient == nil:
 			return errors.New("wallet: LockByIDs tidak mengembalikan wallet yang diminta")
+		}
+		// Dicek setelah lock (retry serentak antre di sini dan membaca commit yang pertama) dan
+		// sebelum cek status akun: retry operasi yang sudah sukses tetap mendapat hasil yang sama.
+		prior, err := priorTransfer(ctx, r, in, sender.ID)
+		if err != nil {
+			return err
+		}
+		if prior != nil {
+			res.BalanceAfter = prior.BalanceAfter
+			return nil
+		}
+		switch {
 		case !sender.OwnerActive: // Auth stateless: token sah ≤ 15 menit setelah akun dinonaktifkan
 			return domain.ErrAccountInactive
 		case !recipient.OwnerActive:
@@ -101,6 +117,27 @@ func (s *Service) Transfer(ctx context.Context, in TransferInput) (TransferResul
 		return TransferResult{}, err
 	}
 	return res, nil // tidak ada I/O setelah COMMIT
+}
+
+// priorTransfer mencari transfer yang sudah ter-COMMIT dengan reference yang sama. nil = belum ada.
+func priorTransfer(ctx context.Context, r domain.Repos, in TransferInput, fromWalletID uuid.UUID) (*domain.Transaction, error) {
+	out, err := r.Transactions.FindByReference(ctx, fromWalletID, domain.TransactionTransferOut, in.ReferenceID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	_, err = r.Transactions.FindByReference(ctx, in.ToWalletID, domain.TransactionTransferIn, in.ReferenceID)
+	switch {
+	case errors.Is(err, domain.ErrNotFound): // reference sama, tujuan berbeda
+		return nil, domain.ErrIdempotencyKeyReused
+	case err != nil:
+		return nil, err
+	case out.Amount != in.Amount:
+		return nil, domain.ErrIdempotencyKeyReused
+	}
+	return &out, nil
 }
 
 func validateTransfer(in TransferInput) error {

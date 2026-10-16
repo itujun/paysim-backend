@@ -11,8 +11,9 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-paysim}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-paysim}
       POSTGRES_DB: ${POSTGRES_DB:-paysim}
+    # Hanya loopback: tidak terjangkau dari LAN/internet (Docker melewati firewall host/UFW).
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       # PG18 image: mount di /var/lib/postgresql (bukan .../data) agar pg_upgrade lancar
       - postgres-data:/var/lib/postgresql
@@ -27,8 +28,9 @@ services:
     container_name: paysim-redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
+    # Hanya loopback: Redis tanpa password & menyimpan body response replay Idempotency-Key 24 jam.
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redis-data:/data
     healthcheck:

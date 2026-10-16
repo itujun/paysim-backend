@@ -39,6 +39,10 @@ const (
 	CodeInsufficientBalance  = "INSUFFICIENT_BALANCE"
 	CodeBalanceLimitExceeded = "BALANCE_LIMIT_EXCEEDED"
 
+	// Idempotency-Key: 409 = request dengan key sama masih diproses; 422 = key sama, payload beda.
+	CodeIdempotencyInProgress = "IDEMPOTENCY_IN_PROGRESS"
+	CodeIdempotencyKeyReused  = "IDEMPOTENCY_KEY_REUSED"
+
 	// 502: server PaySim sehat, payment gateway hulu (Midtrans) yang gagal.
 	CodePaymentGatewayError = "PAYMENT_GATEWAY_ERROR"
 

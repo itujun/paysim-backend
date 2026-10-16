@@ -14,7 +14,7 @@ func TestSimulateTopup_Success(t *testing.T) {
 	e := newTopupEnv()
 	w := e.seed()
 
-	res, err := e.svc.SimulateTopup(context.Background(), TopupInput{UserID: w.UserID, Amount: 50_000_00})
+	res, err := e.svc.SimulateTopup(context.Background(), SimulateTopupInput{UserID: w.UserID, Amount: 50_000_00, ReferenceID: uuid.Must(uuid.NewV7())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestSimulateTopup_AmountValidation(t *testing.T) {
 		t.Run(amount.String(), func(t *testing.T) {
 			e := newTopupEnv()
 			w := e.seed()
-			_, err := e.svc.SimulateTopup(context.Background(), TopupInput{UserID: w.UserID, Amount: amount})
+			_, err := e.svc.SimulateTopup(context.Background(), SimulateTopupInput{UserID: w.UserID, Amount: amount, ReferenceID: uuid.Must(uuid.NewV7())})
 			var ve *domain.ValidationError
 			if !errors.As(err, &ve) || ve.Field != "amount" {
 				t.Fatalf("err = %v; want ValidationError amount", err)
@@ -61,7 +61,7 @@ func TestSimulateTopup_InactiveOwner(t *testing.T) {
 	e := newTopupEnv()
 	w := e.seed()
 	e.ledger.SetOwnerActive(w.UserID, false)
-	_, err := e.svc.SimulateTopup(context.Background(), TopupInput{UserID: w.UserID, Amount: 50_000_00})
+	_, err := e.svc.SimulateTopup(context.Background(), SimulateTopupInput{UserID: w.UserID, Amount: 50_000_00, ReferenceID: uuid.Must(uuid.NewV7())})
 	if !errors.Is(err, domain.ErrAccountInactive) {
 		t.Fatalf("err = %v; want ErrAccountInactive", err)
 	}
@@ -80,7 +80,7 @@ func TestSimulateTopup_OverflowRollsBack(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := e.svc.SimulateTopup(context.Background(), TopupInput{UserID: w.UserID, Amount: 50_000_00})
+	_, err := e.svc.SimulateTopup(context.Background(), SimulateTopupInput{UserID: w.UserID, Amount: 50_000_00, ReferenceID: uuid.Must(uuid.NewV7())})
 	if !errors.Is(err, domain.ErrMoneyOverflow) {
 		t.Fatalf("err = %v; want ErrMoneyOverflow", err)
 	}
@@ -97,7 +97,7 @@ func TestSimulateTopup_OverflowRollsBack(t *testing.T) {
 
 func TestSimulateTopup_MissingWalletIsInternal(t *testing.T) {
 	e := newTopupEnv()
-	_, err := e.svc.SimulateTopup(context.Background(), TopupInput{UserID: uuid.Must(uuid.NewV7()), Amount: 50_000_00})
+	_, err := e.svc.SimulateTopup(context.Background(), SimulateTopupInput{UserID: uuid.Must(uuid.NewV7()), Amount: 50_000_00, ReferenceID: uuid.Must(uuid.NewV7())})
 	if !errors.Is(err, ErrWalletMissing) {
 		t.Fatalf("err = %v; want ErrWalletMissing", err)
 	}

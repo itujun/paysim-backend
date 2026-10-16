@@ -15,6 +15,7 @@ import (
 	"github.com/itujun/paysim-backend/internal/config"
 	"github.com/itujun/paysim-backend/internal/external/midtrans"
 	httphandler "github.com/itujun/paysim-backend/internal/handler/http"
+	"github.com/itujun/paysim-backend/internal/middleware"
 	"github.com/itujun/paysim-backend/internal/repository/postgres"
 	"github.com/itujun/paysim-backend/internal/repository/redis"
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
@@ -105,6 +106,11 @@ func run() error {
 		Webhook:        httphandler.NewWebhookHandler(walletSvc),
 		SimulatedTopup: cfg.Features.SimulatedTopup,
 		Tokens:         tokens, // instance yang sama dengan penerbit → secret/issuer/TTL pasti konsisten
+		Idempotency: middleware.IdempotencyConfig{
+			Store:         redis.NewIdempotencyStore(rdb),
+			ProcessingTTL: cfg.Idempotency.ProcessingTTL,
+			CompletedTTL:  cfg.Idempotency.CompletedTTL,
+		},
 	})
 
 	srv := &http.Server{

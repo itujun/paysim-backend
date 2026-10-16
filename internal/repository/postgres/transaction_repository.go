@@ -30,6 +30,16 @@ func (r transactionTxRepo) Insert(ctx context.Context, t domain.Transaction) err
 	return nil
 }
 
+func (r transactionTxRepo) FindByReference(ctx context.Context, walletID uuid.UUID, typ domain.TransactionType, ref uuid.UUID) (domain.Transaction, error) {
+	row, err := r.q.GetWalletTransactionByReference(ctx, sqlcgen.GetWalletTransactionByReferenceParams{
+		ReferenceID: &ref, WalletID: &walletID, Type: string(typ),
+	})
+	if err != nil {
+		return domain.Transaction{}, fmt.Errorf("postgres: find transaction by reference %s: %w", ref, notFound(err))
+	}
+	return toDomainTransaction(row)
+}
+
 func toInsertTransactionParams(t domain.Transaction) sqlcgen.InsertTransactionParams {
 	return sqlcgen.InsertTransactionParams{
 		WalletID:         t.WalletID,

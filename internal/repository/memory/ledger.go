@@ -231,6 +231,18 @@ func (s *txScope) Insert(_ context.Context, t domain.Transaction) error {
 	return nil
 }
 
+func (s *txScope) FindByReference(_ context.Context, walletID uuid.UUID, typ domain.TransactionType, ref uuid.UUID) (domain.Transaction, error) {
+	if s.closed.Load() {
+		return domain.Transaction{}, errTxClosed
+	}
+	for _, t := range s.l.entries {
+		if t.WalletID != nil && *t.WalletID == walletID && t.Type == typ && t.ReferenceID != nil && *t.ReferenceID == ref {
+			return t, nil
+		}
+	}
+	return domain.Transaction{}, fmt.Errorf("memory: transaction reference %s: %w", ref, domain.ErrNotFound)
+}
+
 // ---- Helper khusus test (setara INSERT/SELECT manual di DB) ----
 
 // AddWallet membuat wallet untuk userID dengan saldo awal.

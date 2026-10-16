@@ -72,9 +72,9 @@ paysim-backend/
 ## 4. Alur Request Kunci
 
 **Transfer P2P** — `POST /wallet/transfer`
-1. Handler validasi input, middleware cek `Idempotency-Key` di Redis.
-2. Usecase `BEGIN`, kunci kedua wallet dalam urutan ID konsisten (Database Design Bagian 5), update saldo, `INSERT` dua baris `transactions`.
-3. `COMMIT`, simpan response ke Redis idempotency store, kembalikan ke client.
+1. Middleware cek `Idempotency-Key` di Redis (key per user + hash body, Database Design Bagian 6); `reference_id` diturunkan dari key (UUIDv5).
+2. Usecase `BEGIN`, kunci kedua wallet dalam urutan ID konsisten (Database Design Bagian 5), cek `reference_id` belum ada (backstop), update saldo, `INSERT` dua baris `transactions`.
+3. `COMMIT`, simpan response (hanya 2xx/422) ke Redis idempotency store, kembalikan ke client.
 
 **Top-up via Midtrans**
 1. User pilih nominal top-up di frontend.

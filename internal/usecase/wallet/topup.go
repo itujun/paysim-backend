@@ -107,15 +107,26 @@ func (s *Service) GetTopup(ctx context.Context, userID, topupID uuid.UUID) (Topu
 	return TopupResult{Topup: t, ExpiresAt: t.CreatedAt.Add(TopupExpiry)}, nil
 }
 
+// SimulateTopupInput: TopupInput + reference deterministik dari Idempotency-Key.
+type SimulateTopupInput struct {
+	UserID      uuid.UUID
+	Amount      domain.Money
+	ReferenceID uuid.UUID // wajib; menentukan order_id (SIM-<hex>) → backstop retry
+}
+
 // SimulateTopup menambah saldo TANPA pembayaran (jalur cadangan demo US2.2; route hanya ada bila
 // ENABLE_SIMULATED_TOPUP=true). Memakai jalur yang sama dengan webhook Midtrans: baris topups
 // (source simulated) → Topup.Apply(success) → creditTopup → UpdateStatus, semuanya satu tx —
 // riwayat & GET /topups/:id otomatis berlaku. Aturan nominal identik dengan CreateTopup.
 //
-// TODO(T2.5): tanpa Idempotency-Key, retry client = credit ganda (diterima sementara: jalur demo).
-func (s *Service) SimulateTopup(ctx context.Context, in TopupInput) (TopupResult, error) {
+// Backstop Idempotency-Key: order_id = SIM-<reference>. Top-up dengan order_id itu sudah ada →
+// dikembalikan tanpa credit baru; nominal berbeda → domain.ErrIdempotencyKeyReused.
+func (s *Service) SimulateTopup(ctx context.Context, in SimulateTopupInput) (TopupResult, error) {
 	if err := validateTopupAmount(in.Amount); err != nil {
 		return TopupResult{}, err
+	}
+	if in.ReferenceID == uuid.Nil {
+		return TopupResult{}, errMissingReference
 	}
 	w, err := s.GetBalance(ctx, in.UserID)
 	if err != nil {
@@ -125,7 +136,7 @@ func (s *Service) SimulateTopup(ctx context.Context, in TopupInput) (TopupResult
 		return TopupResult{}, domain.ErrAccountInactive
 	}
 
-	t, err := domain.NewSimulatedTopup(w.ID, in.Amount, s.now())
+	t, err := domain.NewSimulatedTopup(w.ID, in.Amount, s.now(), in.ReferenceID)
 	if err != nil {
 		return TopupResult{}, err
 	}
@@ -137,6 +148,19 @@ func (s *Service) SimulateTopup(ctx context.Context, in TopupInput) (TopupResult
 		// lapisan kedua dan dijaga guard memory errFKLockUpgrade. Aman terhadap webhook
 		// (topups → wallets): simulasi tidak pernah menunggu lock baris topups yang sudah ada.
 		if _, err := r.Wallets.LockByIDs(ctx, t.WalletID); err != nil {
+			return err
+		}
+		// Backstop: dicek setelah lock wallet — retry serentak dengan reference sama antre di
+		// lock dan membaca baris yang di-COMMIT yang pertama.
+		prior, err := r.Topups.LockByOrderID(ctx, t.OrderID)
+		switch {
+		case err == nil:
+			if prior.WalletID != t.WalletID || prior.Amount != t.Amount || prior.Source != domain.TopupSourceSimulated {
+				return domain.ErrIdempotencyKeyReused
+			}
+			t = prior
+			return nil
+		case !errors.Is(err, domain.ErrNotFound):
 			return err
 		}
 		if err := r.Topups.Create(ctx, t); err != nil {
