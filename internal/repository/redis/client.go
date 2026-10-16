@@ -23,6 +23,9 @@ func NewClient(ctx context.Context, cfg config.RedisConfig) (*Client, error) {
 		return nil, fmt.Errorf("redis: parse REDIS_URL: %w", err)
 	}
 
+	// Deadline ctx pemanggil berlaku untuk I/O socket (default go-redis hanya memakai
+	// Read/WriteTimeout + retry ≈ 10 dtk) — mis. batas Begin idempotency 2 dtk saat Redis hang.
+	opts.ContextTimeoutEnabled = true
 	c := &Client{Client: goredis.NewClient(opts)}
 
 	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)

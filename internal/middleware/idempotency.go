@@ -29,6 +29,9 @@ const (
 	// finishTimeout: menyimpan/melepas key setelah handler selesai memakai ctx terpisah —
 	// tetap jalan walau client sudah pergi (499), agar key tidak menggantung sampai TTL.
 	finishTimeout = 3 * time.Second
+	// beginTimeout: Redis yang menggantung (bukan menolak koneksi) tidak boleh menahan request
+	// sampai deadline HTTP_REQUEST_TIMEOUT — gagal cepat 503 + error tercatat.
+	beginTimeout = 2 * time.Second
 
 	idempotencyRefKey = "paysim.idempotency_reference"
 )
@@ -78,10 +81,14 @@ func Idempotency(cfg IdempotencyConfig, endpoint string) gin.HandlerFunc {
 
 		scope := domain.IdempotencyScope{UserID: p.UserID, Endpoint: endpoint, Key: key}
 		hash := requestHash(body)
-		token, existing, err := cfg.Store.Begin(c.Request.Context(), scope, hash, cfg.ProcessingTTL)
+		beginCtx, cancel := context.WithTimeout(c.Request.Context(), beginTimeout)
+		token, existing, err := cfg.Store.Begin(beginCtx, scope, hash, cfg.ProcessingTTL)
+		cancel()
 		switch {
 		case err != nil:
-			if response.ContextError(c, err) {
+			// ctx request sendiri yang selesai (client pergi / deadline request) → 499/503 biasa;
+			// selain itu store yang gagal (termasuk beginTimeout) → 503 + error dicatat.
+			if c.Request.Context().Err() != nil && response.ContextError(c, err) {
 				return
 			}
 			_ = c.Error(err)

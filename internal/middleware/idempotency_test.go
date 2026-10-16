@@ -297,6 +297,14 @@ func (f failingStore) Complete(ctx context.Context, s domain.IdempotencyScope, t
 	return f.IdempotencyStore.Complete(ctx, s, tok, r, ttl)
 }
 
+// hangingStore: Begin menunggu sampai ctx selesai (Redis hang).
+type hangingStore struct{ domain.IdempotencyStore }
+
+func (hangingStore) Begin(ctx context.Context, _ domain.IdempotencyScope, _ string, _ time.Duration) (string, *domain.IdempotencyRecord, error) {
+	<-ctx.Done()
+	return "", nil, ctx.Err()
+}
+
 func TestIdempotency_StoreFailures(t *testing.T) {
 	user := uuid.Must(uuid.NewV7())
 	t.Run("Begin gagal → 503 fail closed", func(t *testing.T) {
@@ -305,6 +313,18 @@ func TestIdempotency_StoreFailures(t *testing.T) {
 		if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" || h.calls.Load() != 0 || len(h.errs) != 1 {
 			t.Fatalf("status=%d retry-after=%q calls=%d errs=%v; want 503 + Retry-After, tanpa eksekusi, error dicatat",
 				w.Code, w.Header().Get("Retry-After"), h.calls.Load(), h.errs)
+		}
+	})
+	// Store menggantung (Redis di-pause): Begin dibatasi beginTimeout, bukan deadline request.
+	t.Run("Begin menggantung → 503 cepat, error dicatat", func(t *testing.T) {
+		h := newIdemHarness(t, hangingStore{memory.NewIdempotencyStore(nil)})
+		start := time.Now()
+		w := h.send(t, user, uuid.NewString(), amountBody, "")
+		if w.Code != http.StatusServiceUnavailable || h.calls.Load() != 0 || len(h.errs) != 1 {
+			t.Fatalf("status=%d calls=%d errs=%v; want 503 tanpa eksekusi, error dicatat", w.Code, h.calls.Load(), h.errs)
+		}
+		if d := time.Since(start); d > beginTimeout+time.Second {
+			t.Errorf("butuh %s; want ≈ beginTimeout %s", d, beginTimeout)
 		}
 	})
 	t.Run("Complete gagal → response tetap terkirim, error dicatat", func(t *testing.T) {
