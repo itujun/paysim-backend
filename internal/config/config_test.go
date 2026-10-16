@@ -2,12 +2,33 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"testing"
 	"time"
+
+	"github.com/caarlos0/env/v11"
 )
+
+// isolateEnv menghapus SEMUA env var yang dibaca Config (daftar diambil dari tag struct, jadi
+// field baru otomatis ikut) selama test. Tanpa ini nilai dari shell/`make` (Makefile meng-export
+// .env) bocor ke test default — mis. ENABLE_SIMULATED_TOPUP=true di .env lokal.
+func isolateEnv(t *testing.T) {
+	t.Helper()
+	params, err := env.GetFieldParams(&Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range params {
+		t.Setenv(p.Key, "") // mendaftarkan pemulihan nilai asli setelah test
+		if err := os.Unsetenv(p.Key); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 func setRequired(t *testing.T) {
 	t.Helper()
+	isolateEnv(t)
 	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db")
 	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
 	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
