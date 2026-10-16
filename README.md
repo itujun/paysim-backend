@@ -97,3 +97,15 @@ Reuse dideteksi tanpa toleransi waktu. Akibatnya dua kasus sah ikut mematikan se
 | Respons refresh hilang di jaringan (token baru tak sampai, klien retry dengan token lama) | Tidak dimitigasi — pengguna login ulang |
 
 Kasus kedua hanya bisa ditutup dengan *grace window* singkat (±10 detik): token yang baru dirotasi masih diterima dalam jendela itu tanpa dianggap reuse. Sengaja tidak diimplementasikan — menambah state (waktu rotasi per token) dan kompleksitas, sekaligus membuka jendela kecil bagi pencuri; deteksi pencurian yang ketat lebih diutamakan untuk simulasi payment gateway.
+
+### Trade-off sadar: limit login per email bisa dipakai mengunci akun orang
+
+Login dibatasi per IP (10/menit) **dan** per email (10 kegagalan / 15 menit, hanya 401 yang dihitung) — yang kedua menahan brute-force satu akun dari banyak IP. Konsekuensinya: penyerang yang tahu email korban cukup mengirim 10 password salah, lalu **satu tebakan tiap 90 detik** (15 menit / 10) untuk menjaga jatah email itu tetap kosong. Selama itu korban mendapat `429` walau password-nya benar — lockout (DoS terhadap satu akun), bukan kebocoran akun.
+
+| Pilihan | Brute-force terdistribusi (banyak IP, satu akun) | Lockout oleh orang lain |
+|---|---|---|
+| Kunci email saja (dipakai sekarang) | Tertahan 10 tebakan / 15 menit | Mungkin, dengan 1 request / 90 dtk |
+| Kunci (email, IP) | Tidak tertahan — tiap IP dapat jatah sendiri | Hanya dari IP yang sama dengan korban |
+| (email, IP) ketat + email global longgar (mis. 100 / jam) | Tertahan di batas global | Butuh volume jauh lebih besar; batas global tetap bisa dipakai |
+
+Dipilih kunci email saja karena untuk simulasi payment gateway mencegah akun dibobol lebih penting daripada ketersediaan login satu akun; angka 10 (bukan 5) sudah dipilih agar penyerang harus terus aktif. Mitigasi opsional bila dibutuhkan: kunci `(email, IP)` + batas email global yang longgar, atau jalur pemulihan (login lewat tautan email) yang tidak kena limit ini.

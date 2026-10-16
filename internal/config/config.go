@@ -5,8 +5,10 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +31,46 @@ type Config struct {
 	Midtrans    MidtransConfig
 	Features    FeatureConfig
 	Idempotency IdempotencyConfig
+	RateLimit   RateLimitConfig
+}
+
+// RateLimitConfig: batas per endpoint sensitif (T4.2). Format nilai "N/durasi", mis. "10/1m".
+type RateLimitConfig struct {
+	// Enabled=false mematikan semua limit (e2e/uji beban lokal). Di production dicatat WARN.
+	Enabled bool `env:"RATE_LIMIT_ENABLED" envDefault:"true"`
+	// RedisTimeout: batas tunggu Redis per request sebelum jatuh ke limiter lokal. Pendek, karena
+	// berlaku untuk setiap login/transfer saat Redis menggantung.
+	RedisTimeout time.Duration `env:"RATE_LIMIT_REDIS_TIMEOUT" envDefault:"250ms"`
+
+	Register Rate `env:"RATE_LIMIT_REGISTER" envDefault:"10/1h"` // per IP, user & merchant berbagi
+	Login    Rate `env:"RATE_LIMIT_LOGIN" envDefault:"10/1m"`    // per IP, semua percobaan
+	// LoginEmail: per email, hanya percobaan GAGAL (401) — longgar agar tidak menjadi alat
+	// mengunci akun orang lain.
+	LoginEmail     Rate `env:"RATE_LIMIT_LOGIN_EMAIL" envDefault:"10/15m"`
+	Refresh        Rate `env:"RATE_LIMIT_REFRESH" envDefault:"30/1m"`         // per IP
+	Logout         Rate `env:"RATE_LIMIT_LOGOUT" envDefault:"30/1m"`          // per IP, longgar: hanya meredam banjir query
+	Transfer       Rate `env:"RATE_LIMIT_TRANSFER" envDefault:"20/1m"`        // per user
+	Topup          Rate `env:"RATE_LIMIT_TOPUP" envDefault:"5/1m"`            // per user; tiap request = transaksi Snap
+	SimulatedTopup Rate `env:"RATE_LIMIT_TOPUP_SIMULATED" envDefault:"10/1m"` // per user
+}
+
+// Rate = Limit request per Period. Bentuk field sama dengan domain.RateLimit (bisa dikonversi
+// langsung) tanpa config mengimpor domain.
+type Rate struct {
+	Limit  int
+	Period time.Duration
+}
+
+// UnmarshalText membaca "N/durasi" (mis. "10/15m"); dipanggil caarlos0/env.
+func (r *Rate) UnmarshalText(b []byte) error {
+	n, d, ok := strings.Cut(string(b), "/")
+	limit, errN := strconv.Atoi(n)
+	period, errD := time.ParseDuration(d)
+	if !ok || errN != nil || errD != nil || limit < 1 || period <= 0 || period/time.Duration(limit) <= 0 {
+		return fmt.Errorf("rate %q tidak valid (format N/durasi, mis. 10/1m)", b)
+	}
+	*r = Rate{Limit: limit, Period: period}
+	return nil
 }
 
 // IdempotencyConfig: masa hidup state Idempotency-Key di Redis (database-design Bagian 6).
@@ -62,6 +104,10 @@ type HTTPConfig struct {
 	// RequestTimeout = deadline ctx tiap request (query DB, antrean hashing). Wajib < WriteTimeout
 	// agar handler masih sempat menulis 503 sebelum koneksi diputus server.
 	RequestTimeout time.Duration `env:"HTTP_REQUEST_TIMEOUT" envDefault:"10s"`
+	// TrustedProxies: IP/CIDR reverse proxy (Caddy) yang header X-Forwarded-For-nya dipercaya
+	// untuk menentukan IP klien. Kosong = tidak ada (IP koneksi langsung). Wajib diisi di
+	// production: tanpa itu semua klien terlihat ber-IP Caddy dan berbagi satu jatah rate limit.
+	TrustedProxies []string `env:"TRUSTED_PROXIES" envSeparator:","`
 }
 
 type PostgresConfig struct {
@@ -119,6 +165,9 @@ func (c *Config) Warnings() []string {
 	if c.Features.SimulatedTopup && c.App.IsProduction() {
 		w = append(w, "ENABLE_SIMULATED_TOPUP=true di APP_ENV=production: endpoint top-up tanpa pembayaran aktif")
 	}
+	if !c.RateLimit.Enabled && c.App.IsProduction() {
+		w = append(w, "RATE_LIMIT_ENABLED=false di APP_ENV=production: login/register/transfer tanpa rate limit")
+	}
 	return w
 }
 
@@ -134,6 +183,10 @@ func Load() (*Config, error) {
 	var cfg Config
 	if err := env.Parse(&cfg); err != nil {
 		return nil, fmt.Errorf("config: parse env: %w", err)
+	}
+	// "a, b" di .env lazim ditulis dengan spasi setelah koma.
+	for i, p := range cfg.HTTP.TrustedProxies {
+		cfg.HTTP.TrustedProxies[i] = strings.TrimSpace(p)
 	}
 	if err := cfg.validate(); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
@@ -167,8 +220,28 @@ func (c *Config) validate() error {
 	if c.Idempotency.ProcessingTTL <= c.HTTP.RequestTimeout || c.Idempotency.CompletedTTL <= c.Idempotency.ProcessingTTL {
 		errs = append(errs, errors.New("IDEMPOTENCY_PROCESSING_TTL harus > HTTP_REQUEST_TIMEOUT dan IDEMPOTENCY_COMPLETED_TTL harus > IDEMPOTENCY_PROCESSING_TTL"))
 	}
+	if c.RateLimit.RedisTimeout <= 0 || c.RateLimit.RedisTimeout >= c.HTTP.RequestTimeout {
+		errs = append(errs, errors.New("RATE_LIMIT_REDIS_TIMEOUT harus > 0 dan < HTTP_REQUEST_TIMEOUT"))
+	}
+	errs = append(errs, c.HTTP.validateTrustedProxies(c.App.IsProduction())...)
 	errs = append(errs, c.Midtrans.validate(c.HTTP.RequestTimeout)...)
 	return errors.Join(errs...)
+}
+
+func (c HTTPConfig) validateTrustedProxies(production bool) []error {
+	var errs []error
+	if production && len(c.TrustedProxies) == 0 {
+		errs = append(errs, errors.New("TRUSTED_PROXIES wajib diisi di production (CIDR network reverse proxy, mis. 172.18.0.0/16)"))
+	}
+	for _, p := range c.TrustedProxies {
+		if _, err := netip.ParsePrefix(p); err == nil {
+			continue
+		}
+		if _, err := netip.ParseAddr(p); err != nil {
+			errs = append(errs, fmt.Errorf("TRUSTED_PROXIES: %q bukan IP/CIDR valid", p))
+		}
+	}
+	return errs
 }
 
 func (c MidtransConfig) validate(requestTimeout time.Duration) []error {

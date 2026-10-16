@@ -155,9 +155,10 @@ Satu bentuk response error yang konsisten di semua endpoint:
 | Resource tidak ditemukan | 404 |
 | Konflik state: duplikat resource (`EMAIL_ALREADY_EXISTS`) atau Idempotency-Key sedang diproses (`IDEMPOTENCY_IN_PROGRESS`) — dibedakan lewat `error.code` | 409 |
 | Pelanggaran aturan bisnis (mis. saldo kurang) | 422 |
+| Jatah rate limit habis (`RATE_LIMITED`, header `Retry-After`) | 429 |
 | Kesalahan tak terduga | 500 |
 
-> 409 `EMAIL_ALREADY_EXISTS` membuka celah enumerasi email (status apa pun yang berbeda akan begitu). Mitigasinya rate limit di `/auth/register` & `/auth/login` — T4.2.
+> 409 `EMAIL_ALREADY_EXISTS` membuka celah enumerasi email (status apa pun yang berbeda akan begitu). Mitigasinya rate limit di `/auth/register` (per IP) & `/auth/login` (per IP + per email) — ✅ T4.2, lihat Database Design Bagian 6b.
 
 ## 8. Konfigurasi & Secrets
 

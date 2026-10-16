@@ -22,8 +22,8 @@ const (
 	CodeUnavailable      = "SERVICE_UNAVAILABLE"
 	CodeClientClosed     = "CLIENT_CLOSED_REQUEST"
 
-	// 409 = konflik state; jenis konfliknya dibedakan lewat code.
-	// TODO(T4.2): rate limit /auth/register & /auth/login — 409 ini membuka celah enumerasi email.
+	// 409 = konflik state; jenis konfliknya dibedakan lewat code. Celah enumerasi email lewat
+	// kode ini dibatasi rate limit register (T4.2).
 	CodeEmailAlreadyExists = "EMAIL_ALREADY_EXISTS"
 
 	CodeInvalidCredentials = "INVALID_CREDENTIALS" //nolint:gosec // G101: kode error, bukan kredensial
@@ -42,6 +42,9 @@ const (
 	// Idempotency-Key: 409 = request dengan key sama masih diproses; 422 = key sama, payload beda.
 	CodeIdempotencyInProgress = "IDEMPOTENCY_IN_PROGRESS"
 	CodeIdempotencyKeyReused  = "IDEMPOTENCY_KEY_REUSED"
+
+	// 429 + Retry-After: jatah rate limit habis (T4.2).
+	CodeRateLimited = "RATE_LIMITED"
 
 	// 502: server PaySim sehat, payment gateway hulu (Midtrans) yang gagal.
 	CodePaymentGatewayError = "PAYMENT_GATEWAY_ERROR"

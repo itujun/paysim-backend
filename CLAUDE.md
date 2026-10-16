@@ -42,7 +42,8 @@ Arah dependency selalu ke dalam: `handler/http` -> `usecase` -> `domain` <- `rep
 
 - Semua error HTTP wajib menggunakan format JSON tunggal:
   `{ "error": { "code": "KODE_ERROR", "message": "Pesan deskriptif" } }`
-- Kode status: `400` (input tidak valid), `401` (token salah/kedaluwarsa), `403` (RBAC), `404` (tidak ditemukan), `409` (konflik state: duplikat resource atau Idempotency-Key sedang diproses — dibedakan lewat `error.code`, mis. `EMAIL_ALREADY_EXISTS` vs `IDEMPOTENCY_IN_PROGRESS`), `422` (aturan bisnis gagal, mis. `INSUFFICIENT_BALANCE`), `500` (internal error).
+- Kode status: `400` (input tidak valid), `401` (token salah/kedaluwarsa), `403` (RBAC), `404` (tidak ditemukan), `409` (konflik state: duplikat resource atau Idempotency-Key sedang diproses — dibedakan lewat `error.code`, mis. `EMAIL_ALREADY_EXISTS` vs `IDEMPOTENCY_IN_PROGRESS`), `422` (aturan bisnis gagal, mis. `INSUFFICIENT_BALANCE`), `429` (`RATE_LIMITED` + header `Retry-After` detik — jatah rate limit habis), `500` (internal error), `502` (`PAYMENT_GATEWAY_ERROR` — gateway hulu gagal), `503` (+ `Retry-After`; server sibuk / Redis idempotency mati).
+- **Rate limit (WAJIB untuk setiap route baru):** isi kolom `limits` di `routePolicy` (`rbac_test.go`) — `limited(nama...)` atau `exemptLimit("alasan")`; test gagal bila kosong. Urutan chain: `Auth` → `RequireRole` → rate limit → `Idempotency` → handler. Subjek: IP (`ByClientIP`, IP klien hanya dari `TRUSTED_PROXIES`), user (`ByUser`), atau email login.
 - Seluruh environment variable dimuat & divalidasi saat startup di `internal/config` (fail fast). Jangan pernah membaca `os.Getenv` di luar `internal/config` dan jangan pernah commit file `.env`.
 
 ## Aturan Efisiensi Token (Instruksi Respons Claude)

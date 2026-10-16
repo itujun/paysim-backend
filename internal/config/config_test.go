@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,6 +58,14 @@ func TestLoad_Defaults(t *testing.T) {
 	if i := cfg.Idempotency; i.ProcessingTTL != 60*time.Second || i.CompletedTTL != 24*time.Hour {
 		t.Errorf("default idempotency tidak sesuai: %+v", i)
 	}
+	rl := cfg.RateLimit
+	if !rl.Enabled || rl.RedisTimeout != 250*time.Millisecond || len(cfg.HTTP.TrustedProxies) != 0 ||
+		rl.Register != (Rate{10, time.Hour}) || rl.Login != (Rate{10, time.Minute}) ||
+		rl.LoginEmail != (Rate{10, 15 * time.Minute}) || rl.Refresh != (Rate{30, time.Minute}) || rl.Logout != (Rate{30, time.Minute}) ||
+		rl.Transfer != (Rate{20, time.Minute}) || rl.Topup != (Rate{5, time.Minute}) ||
+		rl.SimulatedTopup != (Rate{10, time.Minute}) {
+		t.Errorf("default rate limit tidak sesuai: %+v proxies=%v", rl, cfg.HTTP.TrustedProxies)
+	}
 	if m := cfg.Midtrans; m.Env != MidtransSandbox || m.IsProduction() || m.Timeout != 8*time.Second || m.NotificationURL != "" {
 		t.Errorf("default midtrans tidak sesuai: %+v", m)
 	}
@@ -105,6 +114,16 @@ func TestLoad_FailFast(t *testing.T) {
 		{"midtrans timeout nol", map[string]string{"MIDTRANS_TIMEOUT": "0s"}},
 		{"idempotency processing ttl <= request timeout", map[string]string{"IDEMPOTENCY_PROCESSING_TTL": "10s"}},
 		{"idempotency completed ttl <= processing ttl", map[string]string{"IDEMPOTENCY_COMPLETED_TTL": "60s"}},
+		{"rate tanpa periode", map[string]string{"RATE_LIMIT_LOGIN": "10"}},
+		{"rate nol", map[string]string{"RATE_LIMIT_LOGIN": "0/1m"}},
+		{"rate negatif", map[string]string{"RATE_LIMIT_TRANSFER": "-1/1m"}},
+		{"rate durasi salah", map[string]string{"RATE_LIMIT_REGISTER": "10/jam"}},
+		{"rate interval < 1ns", map[string]string{"RATE_LIMIT_REFRESH": "10/5ns"}},
+		{"rate limit enabled bukan bool", map[string]string{"RATE_LIMIT_ENABLED": "kadang"}},
+		{"redis timeout nol", map[string]string{"RATE_LIMIT_REDIS_TIMEOUT": "0s"}},
+		{"redis timeout >= request timeout", map[string]string{"RATE_LIMIT_REDIS_TIMEOUT": "10s"}},
+		{"trusted proxies tidak valid", map[string]string{"TRUSTED_PROXIES": "10.0.0.0/8,caddy"}},
+		{"production tanpa trusted proxies", map[string]string{"APP_ENV": "production"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -140,6 +159,7 @@ func TestWarnings_SimulatedTopupInProduction(t *testing.T) {
 	} {
 		setRequired(t)
 		t.Setenv("APP_ENV", tc.env)
+		t.Setenv("TRUSTED_PROXIES", "172.18.0.0/16")
 		t.Setenv("ENABLE_SIMULATED_TOPUP", fmt.Sprint(tc.enabled))
 		cfg, err := Load()
 		if err != nil {
@@ -156,5 +176,26 @@ func TestLoad_SimulatedTopupInvalidBool(t *testing.T) {
 	t.Setenv("ENABLE_SIMULATED_TOPUP", "kadang")
 	if _, err := Load(); err == nil {
 		t.Fatal("ENABLE_SIMULATED_TOPUP bukan bool seharusnya gagal")
+	}
+}
+
+func TestLoad_RateLimitAndProxies(t *testing.T) {
+	setRequired(t)
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("TRUSTED_PROXIES", "172.18.0.0/16, 10.0.0.5,fd00::/8")
+	t.Setenv("RATE_LIMIT_LOGIN", "3/30s")
+	t.Setenv("RATE_LIMIT_ENABLED", "false")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.HTTP.TrustedProxies; len(got) != 3 || got[1] != "10.0.0.5" {
+		t.Errorf("TrustedProxies = %q", got)
+	}
+	if cfg.RateLimit.Login != (Rate{3, 30 * time.Second}) {
+		t.Errorf("Login = %+v", cfg.RateLimit.Login)
+	}
+	if w := cfg.Warnings(); len(w) != 1 || !strings.Contains(w[0], "RATE_LIMIT_ENABLED") {
+		t.Errorf("Warnings = %v; want satu WARN rate limit mati di production", w)
 	}
 }

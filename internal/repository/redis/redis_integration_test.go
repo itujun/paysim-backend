@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,4 +57,47 @@ func TestIdempotencyStoreContract_Redis(t *testing.T) {
 	repotest.RunIdempotencyStoreContract(t, func(*testing.T) domain.IdempotencyStore {
 		return redis.NewIdempotencyStore(client)
 	})
+}
+
+func TestRateLimiterContract_Redis(t *testing.T) {
+	repotest.RunRateLimiterContract(t, func(*testing.T) domain.RateLimiter {
+		return redis.NewRateLimiter(client)
+	})
+}
+
+// Key Redis wajib kedaluwarsa sendiri saat jatah penuh kembali (tanpa job pembersih), dan TAT
+// (µs, 16 digit) tersimpan utuh — tostring Lua 5.1 akan membulatkannya ke 14 digit.
+func TestRateLimiter_RedisKeyTTLAndPrecision(t *testing.T) {
+	ctx := context.Background()
+	r := redis.NewRateLimiter(client)
+	key := "ratelimit:test:ttl:" + t.Name()
+	l := domain.RateLimit{Limit: 3, Period: time.Minute}
+	for range 2 {
+		if _, err := r.Allow(ctx, key, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ttl, err := client.PTTL(ctx, key).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2 jatah terpakai → penuh lagi dalam 2 × 20 dtk.
+	if ttl <= 39*time.Second || ttl > 40*time.Second {
+		t.Fatalf("PTTL = %v; want ≈40s", ttl)
+	}
+	raw, err := client.Get(ctx, key).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) != 16 || strings.ContainsAny(raw, ".e") {
+		t.Fatalf("TAT tersimpan %q; want integer µs 16 digit", raw)
+	}
+	for range 2 {
+		if err := r.Refund(ctx, key, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, _ := client.Exists(ctx, key).Result(); n != 0 {
+		t.Fatal("jatah penuh setelah refund: key seharusnya dihapus")
+	}
 }

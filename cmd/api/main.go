@@ -13,9 +13,11 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/itujun/paysim-backend/internal/config"
+	"github.com/itujun/paysim-backend/internal/domain"
 	"github.com/itujun/paysim-backend/internal/external/midtrans"
 	httphandler "github.com/itujun/paysim-backend/internal/handler/http"
 	"github.com/itujun/paysim-backend/internal/middleware"
+	"github.com/itujun/paysim-backend/internal/repository/memory"
 	"github.com/itujun/paysim-backend/internal/repository/postgres"
 	"github.com/itujun/paysim-backend/internal/repository/redis"
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
@@ -110,6 +112,24 @@ func run() error {
 			Store:         redis.NewIdempotencyStore(rdb),
 			ProcessingTTL: cfg.Idempotency.ProcessingTTL,
 			CompletedTTL:  cfg.Idempotency.CompletedTTL,
+		},
+		TrustedProxies: cfg.HTTP.TrustedProxies,
+		RateLimiter: middleware.NewRateLimiter(middleware.RateLimitConfig{
+			Enabled:      cfg.RateLimit.Enabled,
+			Store:        redis.NewRateLimiter(rdb),
+			Fallback:     memory.NewRateLimiter(nil), // Redis gagal/lambat → batas tetap berlaku per proses
+			StoreTimeout: cfg.RateLimit.RedisTimeout,
+			Logger:       log,
+		}),
+		RateLimits: httphandler.RateLimits{
+			Register:       domain.RateLimit(cfg.RateLimit.Register),
+			Login:          domain.RateLimit(cfg.RateLimit.Login),
+			LoginEmail:     domain.RateLimit(cfg.RateLimit.LoginEmail),
+			Refresh:        domain.RateLimit(cfg.RateLimit.Refresh),
+			Logout:         domain.RateLimit(cfg.RateLimit.Logout),
+			Transfer:       domain.RateLimit(cfg.RateLimit.Transfer),
+			Topup:          domain.RateLimit(cfg.RateLimit.Topup),
+			SimulatedTopup: domain.RateLimit(cfg.RateLimit.SimulatedTopup),
 		},
 	})
 

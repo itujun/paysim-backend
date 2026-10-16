@@ -38,6 +38,10 @@ type testApp struct {
 // appOptions: konfigurasi router yang berbeda antar deployment (feature flag).
 type appOptions struct {
 	simulatedTopup bool // ENABLE_SIMULATED_TOPUP
+	// rateLimits nil = rate limit mati (default test: banyak login dari IP yang sama).
+	rateLimits     *RateLimits
+	rateClock      func() time.Time // jam limiter memory (nil = time.Now)
+	trustedProxies []string
 }
 
 // newTestApp: semua fitur opsional menyala (routePolicy lengkap).
@@ -65,8 +69,20 @@ func newTestAppWith(t *testing.T, opts appOptions) *testApp {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var limiter *middleware.RateLimiter
+	var limits RateLimits
+	if opts.rateLimits != nil {
+		limits = *opts.rateLimits
+		limiter = middleware.NewRateLimiter(middleware.RateLimitConfig{
+			Enabled: true, Store: memory.NewRateLimiter(opts.rateClock), Fallback: memory.NewRateLimiter(opts.rateClock),
+			StoreTimeout: time.Second,
+		})
+	}
 	return &testApp{
 		router: NewRouter(RouterDeps{
+			TrustedProxies: opts.trustedProxies,
+			RateLimiter:    limiter,
+			RateLimits:     limits,
 			Logger:         zap.New(logCore),
 			Health:         NewHealthHandler(nil),
 			Auth:           NewAuthHandler(svc, CookieConfig{Secure: true}),

@@ -26,7 +26,31 @@ type RouterDeps struct {
 	Tokens         middleware.TokenVerifier
 	// Idempotency: store + TTL untuk endpoint mutasi uang (header Idempotency-Key wajib).
 	Idempotency middleware.IdempotencyConfig
+	// TrustedProxies: IP/CIDR reverse proxy yang X-Forwarded-For-nya dipercaya (TRUSTED_PROXIES).
+	// Kosong = IP klien dari koneksi langsung; header dari klien diabaikan (tidak bisa dipalsukan).
+	TrustedProxies []string
+	// RateLimiter nil = rate limit mati (test yang tidak menguji limit).
+	RateLimiter *middleware.RateLimiter
+	RateLimits  RateLimits
 }
+
+// RateLimits: batas per endpoint sensitif (config.RateLimitConfig).
+type RateLimits struct {
+	Register, Login, LoginEmail, Refresh, Logout, Transfer, Topup, SimulatedTopup domain.RateLimit
+}
+
+// Nama policy rate limit: bagian key Redis (ratelimit:{nama}:{subjek}) & header RateLimit-Policy.
+// Kontrak di rbac_test.go (routePolicy.limits).
+const (
+	rlRegister       = "auth.register" // user & merchant berbagi jatah per IP
+	rlLogin          = "auth.login"
+	rlLoginEmail     = "auth.login_email"
+	rlRefresh        = "auth.refresh"
+	rlLogout         = "auth.logout"
+	rlTransfer       = "wallet.transfer"
+	rlTopup          = "wallet.topup"
+	rlSimulatedTopup = "wallet.topup_simulated"
+)
 
 // Nama endpoint di key Idempotency (idempotency:{user_id}:{endpoint}:{key}) — bagian dari
 // reference_id UUIDv5 yang tercatat di ledger, JANGAN diganti setelah dipakai.
@@ -40,6 +64,22 @@ const (
 func NewRouter(d RouterDeps) *gin.Engine {
 	r := gin.New()
 	r.HandleMethodNotAllowed = true
+	// Default Gin mempercayai X-Forwarded-For dari SIAPA PUN → klien bisa memalsukan IP dan lolos
+	// rate limit per IP. Hanya proxy terdaftar yang dipercaya; X-Real-IP tidak dipakai (Caddy
+	// menulis X-Forwarded-For).
+	if err := r.SetTrustedProxies(d.TrustedProxies); err != nil {
+		panic("http.NewRouter: TRUSTED_PROXIES: " + err.Error()) // sudah divalidasi config
+	}
+	r.RemoteIPHeaders = []string{"X-Forwarded-For"}
+	rl := d.RateLimiter
+	if rl == nil {
+		rl = middleware.NewRateLimiter(middleware.RateLimitConfig{Enabled: false})
+	}
+	limit := func(name string, l domain.RateLimit, by middleware.RateLimitSubject) gin.HandlerFunc {
+		return rl.Limit(middleware.RateLimitRule{Name: name, Limit: l, By: by})
+	}
+	byIP := func(name string, l domain.RateLimit) gin.HandlerFunc { return limit(name, l, middleware.ByClientIP) }
+	byUser := func(name string, l domain.RateLimit) gin.HandlerFunc { return limit(name, l, middleware.ByUser) }
 	r.Use(
 		middleware.RequestID(),
 		middleware.Logger(d.Logger),
@@ -65,11 +105,21 @@ func NewRouter(d RouterDeps) *gin.Engine {
 
 	authGroup := api.Group("/auth")
 	{
-		authGroup.POST("/register", d.Auth.RegisterUser)
-		authGroup.POST("/register/merchant", d.Auth.RegisterMerchant)
-		authGroup.POST("/login", d.Auth.Login)
-		authGroup.POST("/refresh", d.Auth.Refresh)
-		authGroup.POST("/logout", d.Auth.Logout)
+		// Limit per IP dipasang sebelum handler → sebelum Argon2 (melindungi semaphore hasher).
+		registerLimit := byIP(rlRegister, d.RateLimits.Register)
+		authGroup.POST("/register", registerLimit, d.Auth.RegisterUser)
+		authGroup.POST("/register/merchant", registerLimit, d.Auth.RegisterMerchant)
+		authGroup.POST("/login",
+			byIP(rlLogin, d.RateLimits.Login),
+			// Per email, hanya kredensial salah (401) yang dihitung: tebakan password ke satu
+			// akun dari banyak IP tetap dibatasi, login sukses tidak menghabiskan jatah.
+			rl.Limit(middleware.RateLimitRule{
+				Name: rlLoginEmail, Limit: d.RateLimits.LoginEmail, By: middleware.ByLoginEmail,
+				CountOnly: middleware.CountOnlyStatus(http.StatusUnauthorized),
+			}),
+			d.Auth.Login)
+		authGroup.POST("/refresh", byIP(rlRefresh, d.RateLimits.Refresh), d.Auth.Refresh)
+		authGroup.POST("/logout", byIP(rlLogout, d.RateLimits.Logout), d.Auth.Logout)
 	}
 
 	// Webhook dari pihak ketiga: tanpa access token, diautentikasi signature di payload.
@@ -90,12 +140,15 @@ func NewRouter(d RouterDeps) *gin.Engine {
 	walletGroup := authed.Group("/wallet", middleware.RequireRole(domain.RoleUser))
 	{
 		walletGroup.GET("/balance", d.Wallet.Balance)
-		walletGroup.POST("/transfer", middleware.Idempotency(d.Idempotency, idemTransfer), d.Wallet.Transfer)
-		walletGroup.POST("/topup", d.Wallet.Topup)
+		// Rate limit SEBELUM Idempotency: request yang ditolak tidak mengambil Idempotency-Key.
+		walletGroup.POST("/transfer", byUser(rlTransfer, d.RateLimits.Transfer),
+			middleware.Idempotency(d.Idempotency, idemTransfer), d.Wallet.Transfer)
+		walletGroup.POST("/topup", byUser(rlTopup, d.RateLimits.Topup), d.Wallet.Topup)
 		walletGroup.GET("/topups/:id", d.Wallet.GetTopup)
 		walletGroup.GET("/transactions", d.Wallet.ListTransactions)
 		if d.SimulatedTopup {
-			walletGroup.POST("/topup/simulated", middleware.Idempotency(d.Idempotency, idemSimulatedTopup), d.Wallet.SimulateTopup)
+			walletGroup.POST("/topup/simulated", byUser(rlSimulatedTopup, d.RateLimits.SimulatedTopup),
+				middleware.Idempotency(d.Idempotency, idemSimulatedTopup), d.Wallet.SimulateTopup)
 		}
 	}
 

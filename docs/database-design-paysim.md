@@ -428,6 +428,31 @@ Alur:
 
 **Header wajib** di semua endpoint yang dicakup (diputuskan user): kosong → `400 VALIDATION_ERROR` (sebelum menyentuh Redis/DB). Klien membuat satu UUID per *aksi* user (bukan per percobaan ulang) dan memakai ulang key yang sama saat retry.
 
+## 6b. Desain Redis — Rate Limit (T4.2)
+
+```
+Key:    ratelimit:{policy}:{subjek}     mis. ratelimit:auth.login:203.0.113.7
+Value:  string TAT (theoretical arrival time, µs epoch), PEXPIRE = sampai jatah penuh kembali
+```
+
+- **GCRA** (setara token bucket, burst = limit, jatah pulih bertahap satu per `period/limit`) — satu skrip Lua per request, waktu dari `redis.call('TIME')` (bukan jam aplikasi). Fixed window tidak dipakai: mengizinkan 2× limit di sekitar batas jendela. Rumus sama di `domain.RateLimit.Allow/Refund` (dipakai limiter memory); kesetaraan dikunci `repotest.RunRateLimiterContract` (memory + Redis asli).
+- **Subjek**: IP klien (IPv4 apa adanya, IPv6 per `/64`; `X-Forwarded-For` hanya dari `TRUSTED_PROXIES`), `user_id` dari JWT, atau SHA-256 email login ternormalisasi (email tidak tersimpan di Redis).
+- **Hanya kegagalan yang dihitung** (login per email): jatah dihabiskan di muka secara atomik, lalu dikembalikan (`Refund`) bila response bukan 401 — tebakan serentak tidak bisa melewati batas sebelum kegagalan pertama tercatat. **Trade-off**: penyerang bisa menjaga jatah email korban kosong (10 tebakan, lalu 1 per 90 dtk) → korban terkunci (lihat README); mitigasi opsional kunci `(email, IP)` + batas email global longgar.
+- **Redis gagal/lambat → limiter lokal (memory, GCRA sama)**: batas tunggu `RATE_LIMIT_REDIS_TIMEOUT` (250 ms), lalu circuit breaker 5 dtk (request berikutnya langsung lokal, tanpa menunggu timeout lagi); setelah itu half-open — tepat **satu** request menjadi probe ke Redis, sisanya tetap lokal sampai probe berhasil (breaker tertutup) atau gagal (terbuka 5 dtk lagi). ERROR dicatat sekali per gangguan. Beda dengan Idempotency (fail closed): rate limit mati tidak boleh membuat login mustahil.
+
+| Policy | Subjek | Default | Env |
+|---|---|---|---|
+| `auth.register` (user + merchant berbagi) | IP | 10 / jam | `RATE_LIMIT_REGISTER` |
+| `auth.login` | IP | 10 / menit | `RATE_LIMIT_LOGIN` |
+| `auth.login_email` | email, hanya 401 | 10 / 15 menit | `RATE_LIMIT_LOGIN_EMAIL` |
+| `auth.refresh` | IP | 30 / menit | `RATE_LIMIT_REFRESH` |
+| `auth.logout` | IP | 30 / menit | `RATE_LIMIT_LOGOUT` |
+| `wallet.transfer` | user | 20 / menit | `RATE_LIMIT_TRANSFER` |
+| `wallet.topup` (Midtrans) | user | 5 / menit | `RATE_LIMIT_TOPUP` |
+| `wallet.topup_simulated` | user | 10 / menit | `RATE_LIMIT_TOPUP_SIMULATED` |
+
+Response: `429 RATE_LIMITED` + `Retry-After`; header `RateLimit-Policy: "nama";q=10;w=60` dan `RateLimit: "nama";r=sisa;t=detik` (draft IETF; `RateLimit` untuk rule yang hanya menghitung kegagalan hanya dikirim saat 429). Rate limit dipasang **sebelum** Idempotency — request yang ditolak tidak mengambil Idempotency-Key.
+
 ## 7. Urutan Migrasi
 
 Mengikuti dependency foreign key, sesuai konvensi `golang-migrate`. Migrasi yang sudah di-apply tidak pernah diedit — perubahan skema selalu lewat file baru, sehingga nomor rencana di bawah bergeser.

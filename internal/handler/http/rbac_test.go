@@ -21,7 +21,15 @@ type access struct {
 	roles  []domain.Role // kosong & !public = semua role yang terautentikasi
 	// flag: nama env feature flag; route hanya terdaftar bila flag menyala (mati → 404 natural).
 	flag string
+	// limits: nama policy rate limit yang wajib terpasang (urut sesuai chain), ATAU exempt berisi
+	// alasan eksplisit tanpa limit. Salah satu wajib diisi — route baru tidak bisa lahir tanpa
+	// keputusan rate limit (TestRateLimit_EveryRouteHasPolicy).
+	limits []string
+	exempt string
 }
+
+func (a access) limited(names ...string) access { a.limits = names; return a }
+func (a access) exemptLimit(why string) access  { a.exempt = why; return a }
 
 const flagSimulatedTopup = "ENABLE_SIMULATED_TOPUP"
 
@@ -45,29 +53,34 @@ func (o appOptions) enabled(flag string) bool {
 var (
 	public        = access{public: true}
 	authenticated = access{}
+	userOnly      = access{roles: []domain.Role{domain.RoleUser}}
 )
 
 // routePolicy adalah KONTRAK hak akses seluruh API. Setiap route yang terdaftar di router
 // WAJIB ada di sini — route baru tanpa entri membuat TestRBAC_EveryRouteHasPolicy gagal,
 // sehingga lupa memasang Auth/RequireRole langsung ketahuan saat test, bukan di production.
 var routePolicy = map[string]access{
-	"GET /api/health/live":             public,
-	"GET /api/health/ready":            public,
-	"GET /api/config":                  public, // sinyal fitur untuk frontend, dibaca sebelum login
-	"POST /api/auth/register":          public,
-	"POST /api/auth/register/merchant": public,
-	"POST /api/auth/login":             public,
-	"POST /api/auth/refresh":           public, // diautentikasi oleh cookie refresh, bukan access token
-	"POST /api/auth/logout":            public, // idem; harus bisa walau access token kedaluwarsa
-	"POST /api/webhooks/midtrans":      public, // diautentikasi signature_key Midtrans, bukan access token
-	"GET /api/auth/me":                 authenticated,
-	"POST /api/auth/logout-all":        authenticated,
-	"GET /api/wallet/balance":          {roles: []domain.Role{domain.RoleUser}},
-	"POST /api/wallet/transfer":        {roles: []domain.Role{domain.RoleUser}},
-	"POST /api/wallet/topup":           {roles: []domain.Role{domain.RoleUser}},
-	"GET /api/wallet/topups/:id":       {roles: []domain.Role{domain.RoleUser}},
-	"GET /api/wallet/transactions":     {roles: []domain.Role{domain.RoleUser}},
-	"POST /api/wallet/topup/simulated": {roles: []domain.Role{domain.RoleUser}, flag: flagSimulatedTopup},
+	"GET /api/health/live":             public.exemptLimit("probe orkestrator, tanpa I/O"),
+	"GET /api/health/ready":            public.exemptLimit("probe orkestrator; ping DB/Redis dibatasi deadline sendiri"),
+	"GET /api/config":                  public.exemptLimit("tanpa DB, Cache-Control public"), // sinyal fitur untuk frontend, dibaca sebelum login
+	"POST /api/auth/register":          public.limited(rlRegister),
+	"POST /api/auth/register/merchant": public.limited(rlRegister), // berbagi jatah dengan register user
+	"POST /api/auth/login":             public.limited(rlLogin, rlLoginEmail),
+	"POST /api/auth/refresh":           public.limited(rlRefresh), // diautentikasi oleh cookie refresh, bukan access token
+	// idem; harus bisa walau access token kedaluwarsa. Limit longgar per IP (30/menit) hanya meredam
+	// banjir query DB dari endpoint publik; logout sah tidak pernah mendekati angka itu.
+	"POST /api/auth/logout": public.limited(rlLogout),
+	// Diautentikasi signature_key Midtrans; IP pengirim = IP Midtrans (bukan klien kita) — retry
+	// notifikasi sah tidak boleh ditolak 429.
+	"POST /api/webhooks/midtrans":      public.exemptLimit("signature Midtrans; retry gateway tidak boleh 429"),
+	"GET /api/auth/me":                 authenticated.exemptLimit("baca, per token"),
+	"POST /api/auth/logout-all":        authenticated.exemptLimit("hanya mencabut sesi milik sendiri"),
+	"GET /api/wallet/balance":          userOnly.exemptLimit("baca, per token"),
+	"POST /api/wallet/transfer":        userOnly.limited(rlTransfer),
+	"POST /api/wallet/topup":           userOnly.limited(rlTopup), // tiap request = transaksi Snap Midtrans
+	"GET /api/wallet/topups/:id":       userOnly.exemptLimit("baca, dipolling frontend"),
+	"GET /api/wallet/transactions":     userOnly.exemptLimit("baca, keyset pagination"),
+	"POST /api/wallet/topup/simulated": access{roles: []domain.Role{domain.RoleUser}, flag: flagSimulatedTopup}.limited(rlSimulatedTopup),
 }
 
 func registeredRoutes(t *testing.T, h http.Handler) []string {
