@@ -21,6 +21,7 @@ func RunSimulatedTopupConcurrency(t *testing.T, factory func(t *testing.T) repot
 		amount = domain.Money(50_000_00)
 	)
 	f := factory(t)
+	f.RequireConcurrency(t, n)
 	svc := wallet.NewService(wallet.Deps{Wallets: f.Wallets, Tx: f.Tx})
 	w := f.SeedWallet(t, 0)
 

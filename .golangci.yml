@@ -2,6 +2,7 @@ version: "2"
 
 run:
   timeout: 5m
+  build-tags: [integration] # ikut lint kode integration test (pgtest, *_test.go ber-tag)
 
 linters:
   default: standard # errcheck, govet, ineffassign, staticcheck, unused

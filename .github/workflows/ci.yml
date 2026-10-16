@@ -43,8 +43,24 @@ jobs:
       - name: Coverage summary
         run: go tool cover -func=coverage.txt | tail -1
 
+  # PostgreSQL asli via testcontainers (Docker sudah tersedia di ubuntu-latest): lock baris,
+  # deadlock, dan isolasi yang tidak bisa dibuktikan repository in-memory.
+  test-integration:
+    needs: lint
+    runs-on: ubuntu-latest
+    # Batas job > -timeout go test: bila suite menggantung (deadlock), go test yang lebih dulu
+    # panic dan mencetak stack semua goroutine — bukan job dibunuh tanpa jejak.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Integration test
+        run: go test -tags integration -race -count=1 -timeout 7m ./...
+
   build:
-    needs: test
+    needs: [test, test-integration]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

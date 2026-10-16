@@ -8,7 +8,7 @@ GOLANGCI_LINT_VERSION := v2.14.0
 GOLANGCI_LINT := $(CURDIR)/bin/golangci-lint-$(GOLANGCI_LINT_VERSION)
 SQLC ?= go tool sqlc
 
-.PHONY: help infra-up infra-down run test lint build docker-build migrate-up migrate-down migrate-new sqlc
+.PHONY: help infra-up infra-down run test test-integration lint build docker-build migrate-up migrate-down migrate-new sqlc
 
 help: ## Tampilkan daftar perintah
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -22,8 +22,11 @@ infra-down: ## Hentikan semua container
 run: ## Jalankan API di host
 	go run ./cmd/api
 
-test: ## Unit test + race detector
+test: ## Unit test + race detector (tanpa Docker)
 	go test -race -count=1 ./...
+
+test-integration: ## Integration test PostgreSQL asli (testcontainers, butuh Docker)
+	go test -tags integration -race -count=1 -timeout 10m ./...
 
 lint: $(GOLANGCI_LINT) ## golangci-lint (versi dipin)
 	$(GOLANGCI_LINT) run ./...

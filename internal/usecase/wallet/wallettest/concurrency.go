@@ -31,8 +31,11 @@ type transferJob struct {
 
 // runConcurrently menjalankan semua job serentak (dilepas bersamaan lewat barrier agar
 // kontensi maksimal) dan mengembalikan error per job, urut sesuai jobs.
-func runConcurrently(t *testing.T, svc *wallet.Service, jobs []transferJob) []error {
+// Fixture yang tidak mampu menjalankan len(jobs) tx serentak ditolak (RequireConcurrency).
+func runConcurrently(t *testing.T, f repotest.WalletFixture, jobs []transferJob) []error {
 	t.Helper()
+	f.RequireConcurrency(t, len(jobs))
+	svc := wallet.NewService(wallet.Deps{Wallets: f.Wallets, Tx: f.Tx})
 	ctx, cancel := context.WithTimeout(context.Background(), deadlockTimeout)
 	defer cancel()
 
@@ -61,9 +64,6 @@ func runConcurrently(t *testing.T, svc *wallet.Service, jobs []transferJob) []er
 
 // RunTransferConcurrency menguji transfer serentak. factory dipanggil sekali per subtest.
 func RunTransferConcurrency(t *testing.T, factory func(t *testing.T) repotest.WalletFixture) {
-	newSvc := func(f repotest.WalletFixture) *wallet.Service {
-		return wallet.NewService(wallet.Deps{Wallets: f.Wallets, Tx: f.Tx})
-	}
 	balance := func(t *testing.T, f repotest.WalletFixture, w domain.Wallet) domain.Money {
 		t.Helper()
 		got, err := f.Wallets.GetByUserID(context.Background(), w.UserID)
@@ -97,7 +97,7 @@ func RunTransferConcurrency(t *testing.T, factory func(t *testing.T) repotest.Wa
 			}
 
 			success := 0
-			for i, err := range runConcurrently(t, newSvc(f), jobs) {
+			for i, err := range runConcurrently(t, f, jobs) {
 				switch {
 				case err == nil:
 					success++
@@ -168,7 +168,7 @@ func RunTransferConcurrency(t *testing.T, factory func(t *testing.T) repotest.Wa
 					jobs = append(jobs, transferJob{ws[e[0]], ws[e[1]], domain.Money(1_00 * (k + 1))})
 				}
 			}
-			for i, err := range runConcurrently(t, newSvc(f), jobs) {
+			for i, err := range runConcurrently(t, f, jobs) {
 				if err != nil {
 					t.Errorf("job %d (%s→%s): %v; want sukses (saldo cukup, tidak boleh deadlock)", i, jobs[i].from.ID, jobs[i].to.ID, err)
 				}
@@ -198,7 +198,7 @@ func RunTransferConcurrency(t *testing.T, factory func(t *testing.T) repotest.Wa
 			jobs = append(jobs, transferJob{a, b, 5_00}, transferJob{b, a, 5_00})
 		}
 		success := 0
-		for i, err := range runConcurrently(t, newSvc(f), jobs) {
+		for i, err := range runConcurrently(t, f, jobs) {
 			switch {
 			case err == nil:
 				success++

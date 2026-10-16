@@ -182,3 +182,20 @@ func TestNewHasher_DefaultCapacity(t *testing.T) {
 		t.Fatalf("kapasitas default = %d; want GOMAXPROCS %d", got, want)
 	}
 }
+
+// Known-answer: hash dibuat dengan golang.org/x/crypto v0.48.0 (sebelum naik ke v0.54.0 karena
+// dependency testcontainers, T1.18). Hash yang sudah tersimpan di DB wajib tetap terverifikasi
+// setelah upgrade library — bila gagal, upgrade itu mengunci semua user keluar.
+func TestVerify_KnownAnswerFromOlderXCrypto(t *testing.T) {
+	for _, enc := range []string{
+		"$argon2id$v=19$m=19456,t=2,p=1$7I2Q50i95QcLgxAJhoMF/Q$mUmEkOQ7ZEfsSGetWXidR/F8gLLzGDMGOS3QNL484Sk", // DefaultParams
+		"$argon2id$v=19$m=64,t=1,p=1$B9mcpJG85wnvpxq3snVVKw$KWTlHoNI7TnxC1Rc6DroCFYyRMlOkPtN7ueWsPls9t4",
+	} {
+		if ok, err := fast.Verify(ctx, "Rahasia123!", enc); err != nil || !ok {
+			t.Errorf("hash lama ditolak: ok=%v err=%v (%s)", ok, err, enc)
+		}
+		if ok, err := fast.Verify(ctx, "Rahasia123", enc); err != nil || ok {
+			t.Errorf("password salah diterima: ok=%v err=%v (%s)", ok, err, enc)
+		}
+	}
+}

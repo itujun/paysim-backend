@@ -9,6 +9,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -25,6 +26,20 @@ type WalletFixture struct {
 	LedgerOf func(t *testing.T, walletID uuid.UUID) []domain.Transaction
 	// SetOwnerActive mengubah users.is_active pemilik wallet.
 	SetOwnerActive func(t *testing.T, w domain.Wallet, active bool)
+	// MaxConcurrency: jumlah tx yang benar-benar bisa berjalan serentak (MaxConns pool Postgres).
+	// 0 = tanpa batas (memory).
+	MaxConcurrency int
+}
+
+// RequireConcurrency menggagalkan test bila fixture tidak mampu menjalankan n tx serentak.
+// Pool lebih kecil dari jumlah goroutine membuat goroutine mengantre di pool, bukan berkontensi
+// di row lock — suite konkurensi bisa lolos palsu saat lock hilang. Dipanggil setiap suite yang
+// meluncurkan n goroutine, agar perubahan pool di pgtest kelak tidak diam-diam melemahkannya.
+func (f WalletFixture) RequireConcurrency(t *testing.T, n int) {
+	t.Helper()
+	if f.MaxConcurrency > 0 && f.MaxConcurrency < n {
+		t.Fatalf("MaxConcurrency=%d < %d goroutine: kontensi tidak mewakili row lock", f.MaxConcurrency, n)
+	}
 }
 
 var errAbort = errors.New("repotest: batalkan transaksi")
@@ -302,9 +317,14 @@ func RunWalletRepoContract(t *testing.T, factory func(t *testing.T) WalletFixtur
 		assertState(t, f, w, 10_000, 0)
 	})
 
+	t.Run("lock wallet menahan tx kedua sampai tx pertama commit", func(t *testing.T) {
+		testLockBlocksSecondTx(t, factory(t))
+	})
+
 	t.Run("debit serentak dari saldo sama tidak pernah overdraft", func(t *testing.T) {
 		const n, amount = 20, 1_000
 		f := factory(t)
+		f.RequireConcurrency(t, n)
 		w := f.SeedWallet(t, 15*amount) // cukup untuk 15 dari 20
 		var (
 			wg                      sync.WaitGroup
@@ -340,4 +360,68 @@ func RunWalletRepoContract(t *testing.T, factory func(t *testing.T) WalletFixtur
 			}
 		}
 	})
+}
+
+// blockWindow: lama B harus tetap tertahan selama A memegang lock. Bukan sinkronisasi (urutan
+// dijamin channel) — hanya batas berapa lama "B belum selesai" dianggap bukti tertahan.
+const blockWindow = 300 * time.Millisecond
+
+// testLockBlocksSecondTx memaksa dua tx overlap lewat channel, bukan timing goroutine acak:
+// A mengunci wallet, menaikkan saldo, lalu menahan tx; B mengunci wallet yang sama → harus
+// BLOCK sampai A commit, lalu membaca saldo hasil A (bukan snapshot basi). Gagal deterministik
+// bila lock baris hilang, berapa pun ukuran pool.
+func testLockBlocksSecondTx(t *testing.T, f WalletFixture) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	w := f.SeedWallet(t, 100_00)
+
+	aLocked, releaseA, bDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseA) })
+	defer release() // t.Fatal pun melepas A: tx menggantung menahan koneksi/mutex subtest lain
+
+	var aErr, bErr error
+	var bSaw domain.Money
+	aDone := make(chan struct{})
+	go func() { // A
+		defer close(aDone)
+		aErr = f.Tx.WithinTx(ctx, func(ctx context.Context, r domain.Repos) error {
+			ws, err := r.Wallets.LockByIDs(ctx, w.ID)
+			if err == nil {
+				err = ws[0].Credit(1_00)
+			}
+			if err == nil {
+				err = r.Wallets.UpdateBalance(ctx, w.ID, ws[0].Balance)
+			}
+			close(aLocked)
+			<-releaseA
+			return err
+		})
+	}()
+	<-aLocked
+
+	go func() { // B
+		defer close(bDone)
+		bErr = f.Tx.WithinTx(ctx, func(ctx context.Context, r domain.Repos) error {
+			ws, err := r.Wallets.LockByIDs(ctx, w.ID)
+			if err == nil {
+				bSaw = ws[0].Balance
+			}
+			return err
+		})
+	}()
+
+	select {
+	case <-bDone:
+		t.Fatalf("B selesai saat A masih memegang lock (err=%v, saldo=%s) → lock tidak bekerja", bErr, bSaw)
+	case <-time.After(blockWindow):
+	}
+	release()
+	<-aDone
+	<-bDone
+	if aErr != nil || bErr != nil {
+		t.Fatalf("A err=%v, B err=%v", aErr, bErr)
+	}
+	if bSaw != 101_00 {
+		t.Errorf("B membaca saldo %s; want 101.00 (hasil commit A, bukan snapshot sebelum A)", bSaw)
+	}
 }
