@@ -2,7 +2,7 @@
 
 *Jembatan antar sesi. Baca di awal sesi, perbarui di commit yang sama dengan task yang diselesaikan. Ringkas: posisi, keputusan + alasan, isu terbuka. Detail perubahan ada di `git log --grep "T<id>"`.*
 
-**Terakhir diperbarui:** 2026-10-19 · **Posisi:** Fase 1 — Auth & RBAC (T1.1–T1.7), fondasi wallet/ledger (T1.8), get balance (T1.9), transfer P2P (T1.10), test konkurensi transfer (T1.11), setup Midtrans (T1.12), create top-up Midtrans (T1.13), webhook Midtrans (T1.14), credit top-up atomik (T1.15), status top-up `GET /api/wallet/topups/:id` (T1.15b), top-up simulasi instan (T1.16), sinyal fitur `GET /api/config` (T1.16b), riwayat transaksi `GET /api/wallet/transactions` (T1.17) selesai; integration test Postgres (T1.18) selesai; **T2.5 Idempotency-Key** selesai (dimajukan); **T4.2 rate limit** selesai (dimajukan) — **repo frontend: T0.9–T0.10 + CI + README selesai, fondasi data-layer (bagian T3.11) + **T3.1 routing & guard per role** + **T3.2 login/register** selesai** — berikutnya sesuai urutan disepakati: (1) frontend slice T3.3–T3.5, (2) T2.1–T2.4, (3) T2.6–T2.8 + SSRF, (4) T2.9–T2.11 refund, T2.12 diselipkan per task
+**Terakhir diperbarui:** 2026-10-19 (sesi frontend T0.9–T3.3) · **Posisi:** Fase 1 — Auth & RBAC (T1.1–T1.7), fondasi wallet/ledger (T1.8), get balance (T1.9), transfer P2P (T1.10), test konkurensi transfer (T1.11), setup Midtrans (T1.12), create top-up Midtrans (T1.13), webhook Midtrans (T1.14), credit top-up atomik (T1.15), status top-up `GET /api/wallet/topups/:id` (T1.15b), top-up simulasi instan (T1.16), sinyal fitur `GET /api/config` (T1.16b), riwayat transaksi `GET /api/wallet/transactions` (T1.17) selesai; integration test Postgres (T1.18) selesai; **T2.5 Idempotency-Key** selesai (dimajukan); **T4.2 rate limit** selesai (dimajukan) — **repo frontend: T0.9–T0.10 + CI + README selesai, fondasi data-layer (bagian T3.11) + **T3.1 routing & guard per role** + **T3.2 login/register** + **T3.3 dashboard user** selesai** — berikutnya sesuai urutan disepakati: (1) frontend slice T3.4–T3.5 (tombol top-up dua jalur dipasang di T3.4), (2) T2.1–T2.4, (3) T2.6–T2.8 + SSRF, (4) T2.9–T2.11 refund, T2.12 diselipkan per task
 
 ## Status Task
 
@@ -52,6 +52,25 @@
 | ID | Task | Status | Commit |
 |---|---|---|---|
 | T2.5 | Idempotency-Key (dimajukan): `middleware.Idempotency` + `domain.IdempotencyStore` (Redis hash + Lua, memory untuk test), header wajib di `POST /api/wallet/transfer` & `/wallet/topup/simulated`, backstop `reference_id` UUIDv5 di tx, config `IDEMPOTENCY_*_TTL` | ✅ | `git log --grep T2.5` |
+
+### Fase 3 — Frontend (repo `paysim-frontend`, hash = commit repo frontend)
+
+| ID | Task | Status | Commit |
+|---|---|---|---|
+| T3.11 (fondasi) | `lib/api-client`, `lib/auth` (sesi memori + refresh single-flight + Web Locks), `lib/api-error`, `lib/query-client`, Vitest | ✅ sebagian (integrasi per halaman berlanjut) | `7a5bfbf` |
+| T3.1 | Routing + guard RBAC per role (React Router v7.18), AppShell, pemulihan sesi | ✅ | `43d6f81` |
+| T3.2 (+T3.12 auth) | Login & register user/merchant (Zod cermin backend, API key sekali) | ✅ | `aea8939` |
+| T3.3 | Dashboard user: saldo, nomor wallet, riwayat (infinite + filter URL) | ✅ | `cca6051` |
+| T3.4 | Top-up Midtrans (redirect) + simulasi + halaman status | ⏳ **berikutnya** | — |
+| T3.5 | Transfer P2P | ⏳ | — |
+| T3.6–T3.10 | Checkout, dashboard merchant/admin, refund UI | ⏳ (setelah Fase 2 backend) | — |
+
+**Lanjut sesi berikutnya — T3.4 (rencana yang sudah disepakati di dokumen/keputusan di bawah):**
+- Tombol top-up dua jalur di `BalanceCard` (prop `actions` sudah tersedia) → halaman `/user/topup` (nav + `roleArea('user', ...)` di `src/routes.tsx`).
+- Midtrans: `apiPost('/api/wallet/topup', { amount })` (rupiah utuh, Rp10.000–Rp10.000.000, string) → `window.location.assign(redirect_url)`; `502 PAYMENT_GATEWAY_ERROR` → tawarkan simulasi. Tanpa Idempotency-Key (retry = top-up pending baru).
+- Halaman status `/user/topups/:id`: `GET /api/wallet/topups/:id` dengan `refetchInterval` sampai status ≠ `pending`; 404 = bukan milik user; `source = 'simulated'` → label "Mode Simulasi (demo)"; sukses → `invalidateQueries(walletKeys.all)`. Atur `finish_redirect` Midtrans kembali ke halaman ini bila perlu (cek backend `MIDTRANS_*` / payload Snap).
+- Simulasi: tampil hanya bila `GET /api/config` → `features.simulated_topup` (query `staleTime: Infinity`); `apiMutate('/api/wallet/topup/simulated', { amount }, key)` — key `crypto.randomUUID()` dibuat saat submit, dipakai ulang untuk retry 409/429/503, key baru bila nominal berubah; `replayed` → jangan toast sukses ganda.
+- Pola verifikasi yang dipakai T3.1–T3.3: unit/komponen Vitest + mutation test manual (sed/perl → `npx vitest run` → pulihkan) + e2e Chrome headless via CDP (`google-chrome --headless=new --remote-debugging-port`, skrip Node di scratchpad, data diisi lewat API asli) + screenshot desktop & 390 px. Rate limit dev bisa di-reset: `docker exec paysim-redis sh -c "redis-cli --scan --pattern 'ratelimit:*' | xargs -r redis-cli del"`.
 
 ### Fase 4 — Hardening (dimajukan)
 
@@ -215,6 +234,8 @@
 | Test komponen: Vitest + jsdom per file (`// @vitest-environment jsdom`), Testing Library, fake backend bersama `src/test/fake-api.ts`. **Di Vitest `RouterProvider` diimpor dari `react-router`, bukan `react-router/dom`** (keduanya ter-resolve ke salinan modul berbeda → `useRouteError must be used within a data router`); `window.matchMedia` di-polyfill (sonner). 14 test route + mutation test 10/10 tertangkap. **E2E Chrome headless (CDP) ke backend asli**: tanpa sesi → login, cookie HttpOnly `Path=/api/auth` tak terbaca JS, reload → sesi pulih, /admin → Akses ditolak, /login saat login → dashboard, 404, Keluar → login, reload setelah logout tetap login, 0 error console | App memakai `react-router/dom` (build Vite satu salinan — terbukti di browser) |
 | **T3.2 login & register**: form `react-hook-form` + Zod, skema = cermin `usecase/auth/validation.go` (email trim+lowercase ≤254, password 8–128 **rune** + huruf (`\p{L}`) & angka (`\p{Nd}`), nama bisnis ≤100 rune, callback http/https absolut tanpa userinfo; login hanya wajib isi). Error server: `VALIDATION_ERROR` `"field: pesan"` & `409` → field terkait, `401` → pesan generik + password dikosongkan, `429` → hitung mundur `Retry-After` + tombol ditahan. Register user → **login otomatis**; register merchant → **API key tampil sekali** (salin, `beforeunload`, checkbox "sudah menyimpan") baru login — sesi dibuat setelah konfirmasi karena guard langsung mengalihkan. Login otomatis gagal → `/login` dengan email terisi. Tab user/merchant = `?as=merchant` | Satu sumber aturan dengan backend; key yang hilang sebelum disimpan tidak bisa ditampilkan ulang (server hanya menyimpan hash). `@hookform/resolvers` **v5.9** (v6 gagal resolve: peer opsional `effect`/`@typeschema` bentrok, tanpa `--legacy-peer-deps`) |
 | Verifikasi T3.2: 41 test baru (parity skema per kasus batas termasuk multi-byte/emoji/digit unicode, alur halaman di jsdom), mutation test 15/15 tertangkap. **E2E Chrome headless ke backend asli** 10/10: register user → /user, password salah → pesan generik, login, email duplikat beda huruf besar → 409 di field, error Zod per field, register merchant → key `psk_sb_…` + tombol ditahan → /merchant, 429 → hitung mundur, 0 error console. Screenshot desktop & 390 px diperiksa | Jatah rate limit register 10/jam/IP habis oleh uji berulang — key `ratelimit:*` di Redis dev di-reset sebelum e2e |
+| **T3.3 dashboard user**: kartu saldo (selalu dari server, `refetchOnWindowFocus`) + **nomor wallet utuh** (`break-all`, tombol salin — "seperti nomor rekening") dan riwayat `useInfiniteQuery` (20/halaman, "Muat lebih banyak" dari `meta.next_cursor`, `keepPreviousData` saat filter berganti). Filter di URL (`?type=topup&from=YYYY-MM-DD&to=YYYY-MM-DD`): kategori → `type` berulang (Top-up = `topup`+`topup_simulated`), hari lokal → RFC3339 dengan offset tanggal itu sendiri (DST aman), `to` = awal hari berikutnya (eksklusif); rentang terbalik → pesan tanpa request; tanggal URL tidak valid diabaikan. Uang diformat `Intl.NumberFormat` **dari string** (eksak sampai `9999999999999999.99`). Wallet ID singkat = 4 awal + 8 akhir | Awalan UUIDv7 = timestamp: wallet A & B yang dibuat berdekatan sama-sama `01a153be…` (terlihat di screenshot e2e) |
+| Verifikasi T3.3: 96 test (format uang & tanggal di 4 zona termasuk DST New York & +05:30 lewat `vi.stubEnv('TZ')`, perilaku dashboard di jsdom), mutation test 12/12 tertangkap (1 awalnya lolos → test tanggal URL tidak valid). **E2E Chrome ke backend asli** dengan data diisi lewat API (20 top-up simulasi + 3 transfer A→B): saldo A `Rp 376.499,25` & B `Rp 13.500,75` tepat, 20 entri + muat lebih → 23, urutan terbaru dulu, filter transfer keluar / hari ini / besok / rentang terbalik, label "Transfer dari" di sisi B — 12/12, 0 error console | Komponen shadcn: aturan stylistic typescript-eslint (`prefer-nullish-coalescing`, `no-unnecessary-condition`, `array-type`) dimatikan khusus `src/components/ui/**` — kode vendor di-generate ulang CLI |
 | Helper error di `internal/handler/http/response` | Format `{ "error": { code, message } }` dipakai handler & middleware dari satu tempat |
 
 ## Isu Terbuka
@@ -249,4 +270,8 @@
 make infra-up && make migrate-up && make run
 curl localhost:8080/api/health/ready   # {"status":"ok","checks":{"postgres":"up","redis":"up"}}
 make test && make lint
+
+# Frontend (repo ../paysim-frontend, butuh backend di :8080)
+cd ../paysim-frontend && npm ci && npm run dev   # http://localhost:5173, proxy /api → :8080
+npm run lint && npm run format:check && npm test && npm run build
 ```
