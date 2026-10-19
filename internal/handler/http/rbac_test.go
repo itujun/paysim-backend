@@ -18,6 +18,7 @@ import (
 // access mendeskripsikan siapa yang boleh memanggil sebuah route.
 type access struct {
 	public bool          // tanpa autentikasi
+	apiKey bool          // diautentikasi API key merchant (Payment API), BUKAN access token
 	roles  []domain.Role // kosong & !public = semua role yang terautentikasi
 	// flag: nama env feature flag; route hanya terdaftar bila flag menyala (mati → 404 natural).
 	flag string
@@ -32,6 +33,9 @@ func (a access) limited(names ...string) access { a.limits = names; return a }
 func (a access) exemptLimit(why string) access  { a.exempt = why; return a }
 
 const flagSimulatedTopup = "ENABLE_SIMULATED_TOPUP"
+
+// apiKeyCaller: nama pemanggil ber-API key merchant di matriks RBAC.
+const apiKeyCaller = "merchant (API key)"
 
 // routerConfigs: setiap konfigurasi router yang bisa terjadi di deployment. Test kebijakan akses
 // dijalankan untuk semuanya — route ber-flag wajib hilang saat flag mati.
@@ -54,6 +58,8 @@ var (
 	public        = access{public: true}
 	authenticated = access{}
 	userOnly      = access{roles: []domain.Role{domain.RoleUser}}
+	merchantOnly  = access{roles: []domain.Role{domain.RoleMerchant}}
+	merchantKey   = access{apiKey: true}
 )
 
 // routePolicy adalah KONTRAK hak akses seluruh API. Setiap route yang terdaftar di router
@@ -81,6 +87,9 @@ var routePolicy = map[string]access{
 	"GET /api/wallet/topups/:id":       userOnly.exemptLimit("baca, dipolling frontend"),
 	"GET /api/wallet/transactions":     userOnly.exemptLimit("baca, keyset pagination"),
 	"POST /api/wallet/topup/simulated": access{roles: []domain.Role{domain.RoleUser}, flag: flagSimulatedTopup}.limited(rlSimulatedTopup),
+	// Satu usecase, dua pintu: Payment API (API key) & dashboard merchant (JWT), satu jatah.
+	"POST /api/payments":          merchantKey.limited(rlPaymentCreate),
+	"POST /api/merchant/payments": merchantOnly.limited(rlPaymentCreate),
 }
 
 func registeredRoutes(t *testing.T, h http.Handler) []string {
@@ -141,7 +150,7 @@ func TestRBAC_Matrix(t *testing.T) {
 
 func runRBACMatrix(t *testing.T, app *testApp) {
 	t.Helper()
-	callers := map[string]string{"anonim": ""} // nama → access token
+	callers := map[string]string{"anonim": ""} // nama → isi header Authorization (tanpa "Bearer ")
 	for _, role := range []domain.Role{domain.RoleUser, domain.RoleMerchant, domain.RoleAdmin} {
 		u := domain.User{Email: string(role) + "@mail.com", PasswordHash: "x", Role: role}
 		if err := app.users.CreateWithWallet(context.Background(), &u); err != nil {
@@ -150,6 +159,8 @@ func runRBACMatrix(t *testing.T, app *testApp) {
 		tok, _, _ := app.tokens.Issue(u.ID, string(role))
 		callers[string(role)] = tok
 	}
+	// API key merchant sah: hanya membuka route apiKey; di route JWT diperlakukan token tidak valid.
+	callers[apiKeyCaller] = app.merchantAPIKey(t)
 
 	for _, route := range registeredRoutes(t, app.router) {
 		policy := routePolicy[route]
@@ -168,7 +179,14 @@ func runRBACMatrix(t *testing.T, app *testApp) {
 				blockedByAuth := w.Code == http.StatusUnauthorized && w.Header().Get("WWW-Authenticate") != ""
 				blockedByRBAC := w.Code == http.StatusForbidden && strings.Contains(w.Body.String(), response.CodeForbidden)
 
-				wantAuth := !policy.public && token == ""
+				var wantAuth bool
+				switch {
+				case policy.public:
+				case policy.apiKey: // access token (role apa pun) tidak membuka Payment API
+					wantAuth = name != apiKeyCaller
+				default: // API key tidak membuka route JWT
+					wantAuth = token == "" || name == apiKeyCaller
+				}
 				wantRBAC := !wantAuth && len(policy.roles) > 0 && !slices.Contains(policy.roles, domain.Role(name))
 				if blockedByAuth != wantAuth || blockedByRBAC != wantRBAC {
 					t.Fatalf("status %d: diblok Auth=%v RBAC=%v; want Auth=%v RBAC=%v (body=%s)",

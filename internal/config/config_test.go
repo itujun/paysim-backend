@@ -63,8 +63,11 @@ func TestLoad_Defaults(t *testing.T) {
 		rl.Register != (Rate{10, time.Hour}) || rl.Login != (Rate{10, time.Minute}) ||
 		rl.LoginEmail != (Rate{10, 15 * time.Minute}) || rl.Refresh != (Rate{30, time.Minute}) || rl.Logout != (Rate{30, time.Minute}) ||
 		rl.Transfer != (Rate{20, time.Minute}) || rl.Topup != (Rate{5, time.Minute}) ||
-		rl.SimulatedTopup != (Rate{10, time.Minute}) {
+		rl.SimulatedTopup != (Rate{10, time.Minute}) || rl.PaymentCreate != (Rate{60, time.Minute}) {
 		t.Errorf("default rate limit tidak sesuai: %+v proxies=%v", rl, cfg.HTTP.TrustedProxies)
+	}
+	if cfg.App.PublicURL != "" {
+		t.Errorf("PUBLIC_APP_URL default = %q; want kosong", cfg.App.PublicURL)
 	}
 	if m := cfg.Midtrans; m.Env != MidtransSandbox || m.IsProduction() || m.Timeout != 8*time.Second || m.NotificationURL != "" || m.FinishURL != "" {
 		t.Errorf("default midtrans tidak sesuai: %+v", m)
@@ -114,6 +117,11 @@ func TestLoad_FailFast(t *testing.T) {
 		{"midtrans notification url relatif", map[string]string{"MIDTRANS_NOTIFICATION_URL": "/api/webhooks/midtrans"}},
 		{"midtrans finish url relatif", map[string]string{"MIDTRANS_FINISH_URL": "/user/topups/finish"}},
 		{"midtrans finish url skema lain", map[string]string{"MIDTRANS_FINISH_URL": "javascript:alert(1)"}},
+		{"public url relatif", map[string]string{"PUBLIC_APP_URL": "/pay"}},
+		{"public url skema lain", map[string]string{"PUBLIC_APP_URL": "javascript:alert(1)"}},
+		{"public url dengan query", map[string]string{"PUBLIC_APP_URL": "https://paysim.test/?x=1"}},
+		{"public url dengan kredensial", map[string]string{"PUBLIC_APP_URL": "https://u:p@paysim.test"}},
+		{"rate payment create nol", map[string]string{"RATE_LIMIT_PAYMENT_CREATE": "0/1m"}},
 		{"midtrans timeout >= request timeout", map[string]string{"MIDTRANS_TIMEOUT": "10s"}},
 		{"midtrans timeout nol", map[string]string{"MIDTRANS_TIMEOUT": "0s"}},
 		{"idempotency processing ttl <= request timeout", map[string]string{"IDEMPOTENCY_PROCESSING_TTL": "10s"}},
@@ -201,5 +209,23 @@ func TestLoad_RateLimitAndProxies(t *testing.T) {
 	}
 	if w := cfg.Warnings(); len(w) != 1 || !strings.Contains(w[0], "RATE_LIMIT_ENABLED") {
 		t.Errorf("Warnings = %v; want satu WARN rate limit mati di production", w)
+	}
+}
+
+func TestLoad_PublicURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://paysim.test/":       "https://paysim.test",
+		"http://localhost:5173":      "http://localhost:5173",
+		"https://paysim.test/app///": "https://paysim.test/app",
+	} {
+		setRequired(t)
+		t.Setenv("PUBLIC_APP_URL", in)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("%q: %v", in, err)
+		}
+		if cfg.App.PublicURL != want {
+			t.Errorf("PUBLIC_APP_URL %q → %q; want %q (tanpa garis miring akhir)", in, cfg.App.PublicURL, want)
+		}
 	}
 }

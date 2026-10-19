@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -149,4 +150,14 @@ func (p *PaymentRequest) MarkRefunded(now time.Time) error {
 	}
 	p.Status, p.UpdatedAt = PaymentRefunded, dbTime(now)
 	return nil
+}
+
+// PaymentRequestRepository: operasi invoice di luar transaksi saldo. Checkout (T2.4) mengunci
+// baris lewat Repos di dalam TxManager.WithinTx.
+type PaymentRequestRepository interface {
+	// Create menyimpan invoice baru (hasil NewPaymentRequest). ErrNotFound bila merchant tidak ada.
+	Create(ctx context.Context, p PaymentRequest) error
+	// GetByID membaca invoice (halaman checkout menampilkannya ke user mana pun yang memegang
+	// tautannya, seperti invoice provider lain). ErrNotFound bila tidak ada.
+	GetByID(ctx context.Context, id uuid.UUID) (PaymentRequest, error)
 }

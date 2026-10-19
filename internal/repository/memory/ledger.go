@@ -30,6 +30,9 @@ type Ledger struct {
 	wallets map[uuid.UUID]domain.Wallet
 	entries []domain.Transaction // append-only, urut sesuai insert
 	topups  map[uuid.UUID]domain.Topup
+	// merchants & payments: setara tabel merchants / payment_requests (key = id baris).
+	merchants map[uuid.UUID]domain.Merchant
+	payments  map[uuid.UUID]domain.PaymentRequest
 }
 
 var (
@@ -44,7 +47,10 @@ var (
 )
 
 func NewLedger() *Ledger {
-	return &Ledger{wallets: map[uuid.UUID]domain.Wallet{}, topups: map[uuid.UUID]domain.Topup{}}
+	return &Ledger{
+		wallets: map[uuid.UUID]domain.Wallet{}, topups: map[uuid.UUID]domain.Topup{},
+		merchants: map[uuid.UUID]domain.Merchant{}, payments: map[uuid.UUID]domain.PaymentRequest{},
+	}
 }
 
 func (l *Ledger) WithinTx(ctx context.Context, fn func(ctx context.Context, r domain.Repos) error) error {
@@ -55,6 +61,7 @@ func (l *Ledger) WithinTx(ctx context.Context, fn func(ctx context.Context, r do
 	defer l.mu.Unlock()
 
 	snapWallets, snapEntries, snapTopups := maps.Clone(l.wallets), len(l.entries), maps.Clone(l.topups)
+	snapMerchants, snapPayments := maps.Clone(l.merchants), maps.Clone(l.payments)
 	s := &txScope{l: l}
 	committed := false
 	// defer (bukan cek setelah fn) agar panic di fn juga me-rollback; panic tetap diteruskan.
@@ -62,6 +69,7 @@ func (l *Ledger) WithinTx(ctx context.Context, fn func(ctx context.Context, r do
 		s.closed.Store(true)
 		if !committed {
 			l.wallets, l.entries, l.topups = snapWallets, l.entries[:snapEntries], snapTopups
+			l.merchants, l.payments = snapMerchants, snapPayments
 		}
 	}()
 
@@ -255,13 +263,18 @@ func (l *Ledger) AddWallet(userID uuid.UUID, balance domain.Money) domain.Wallet
 	return w
 }
 
-// SetOwnerActive meniru UPDATE users.is_active pemilik wallet (no-op jika user tak punya wallet).
+// SetOwnerActive meniru UPDATE users.is_active pemilik wallet / merchant (no-op jika user tak
+// punya keduanya) — setara JOIN users di query wallet & merchant Postgres.
 func (l *Ledger) SetOwnerActive(userID uuid.UUID, active bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if w, err := l.walletOf(userID); err == nil {
 		w.OwnerActive = active
 		l.wallets[w.ID] = w
+	}
+	if m, err := l.merchantOf(userID); err == nil {
+		m.OwnerActive = active
+		l.merchants[m.ID] = m
 	}
 }
 

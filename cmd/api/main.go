@@ -21,6 +21,7 @@ import (
 	"github.com/itujun/paysim-backend/internal/repository/postgres"
 	"github.com/itujun/paysim-backend/internal/repository/redis"
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
+	"github.com/itujun/paysim-backend/internal/usecase/payment"
 	"github.com/itujun/paysim-backend/internal/usecase/wallet"
 	"github.com/itujun/paysim-backend/pkg/accesstoken"
 	"github.com/itujun/paysim-backend/pkg/logger"
@@ -94,6 +95,12 @@ func run() error {
 		}),
 	})
 
+	merchants := postgres.NewMerchantRepository(pool)
+	paymentSvc := payment.NewService(payment.Deps{
+		Merchants: merchants,
+		Payments:  postgres.NewPaymentRequestRepository(pool),
+	}, payment.Config{RequireHTTPSCallback: cfg.App.IsProduction()})
+
 	if cfg.App.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -106,6 +113,8 @@ func run() error {
 		}),
 		Auth:           httphandler.NewAuthHandler(authSvc, httphandler.CookieConfig{Secure: cfg.App.SecureCookies()}),
 		Wallet:         httphandler.NewWalletHandler(walletSvc),
+		Payment:        httphandler.NewPaymentHandler(paymentSvc, cfg.App.PublicURL),
+		Merchants:      merchants,
 		Webhook:        httphandler.NewWebhookHandler(walletSvc),
 		SimulatedTopup: cfg.Features.SimulatedTopup,
 		Tokens:         tokens, // instance yang sama dengan penerbit → secret/issuer/TTL pasti konsisten
@@ -131,6 +140,7 @@ func run() error {
 			Transfer:       domain.RateLimit(cfg.RateLimit.Transfer),
 			Topup:          domain.RateLimit(cfg.RateLimit.Topup),
 			SimulatedTopup: domain.RateLimit(cfg.RateLimit.SimulatedTopup),
+			PaymentCreate:  domain.RateLimit(cfg.RateLimit.PaymentCreate),
 		},
 	})
 

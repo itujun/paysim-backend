@@ -65,3 +65,14 @@ func TestLedger_RejectsOutOfOrderLocking(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLedger_PaymentContract(t *testing.T) {
+	repotest.RunPaymentRepoContract(t, func(*testing.T) repotest.PaymentFixture {
+		l := memory.NewLedger()
+		users := memory.NewUserRepository(l)
+		return repotest.PaymentFixture{
+			Users: users, Merchants: l.Merchants(), Payments: l.PaymentRequests(),
+			SetOwnerActive: func(_ *testing.T, userID uuid.UUID, active bool) { l.SetOwnerActive(userID, active) },
+		}
+	})
+}

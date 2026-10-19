@@ -17,7 +17,7 @@ import (
 )
 
 func uniformLimits(l domain.RateLimit) *RateLimits {
-	return &RateLimits{Register: l, Login: l, LoginEmail: l, Refresh: l, Logout: l, Transfer: l, Topup: l, SimulatedTopup: l}
+	return &RateLimits{Register: l, Login: l, LoginEmail: l, Refresh: l, Logout: l, Transfer: l, Topup: l, SimulatedTopup: l, PaymentCreate: l}
 }
 
 // policiesOf: nama policy dari header RateLimit-Policy (`"nama";q=..;w=..`), urut sesuai chain.
@@ -50,7 +50,11 @@ func TestRateLimit_EveryRouteHasPolicy(t *testing.T) {
 				method, path, _ := strings.Cut(route, " ")
 				req := httptest.NewRequest(method, path, strings.NewReader(`{"email":"rl@mail.com","password":"x"}`))
 				req.Header.Set("Content-Type", "application/json")
-				if !policy.public {
+				switch {
+				case policy.public:
+				case policy.apiKey:
+					req.Header.Set("Authorization", "Bearer "+app.merchantAPIKey(t))
+				default:
 					role := domain.RoleUser
 					if len(policy.roles) > 0 {
 						role = policy.roles[0]

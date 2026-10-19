@@ -2,19 +2,18 @@ package auth
 
 import (
 	"net/mail"
-	"net/url"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/itujun/paysim-backend/internal/domain"
+	"github.com/itujun/paysim-backend/internal/usecase/callbackurl"
 )
 
 const (
-	maxEmailLen       = 254 // batas praktis RFC 5321
-	minPasswordLen    = 8
-	maxPasswordLen    = 128 // batas atas mencegah DoS lewat hashing input raksasa
-	maxBusinessName   = 100
-	maxCallbackURLLen = 2048
+	maxEmailLen     = 254 // batas praktis RFC 5321
+	minPasswordLen  = 8
+	maxPasswordLen  = 128 // batas atas mencegah DoS lewat hashing input raksasa
+	maxBusinessName = 100
 )
 
 // firstError mengembalikan error validasi pertama (urutan = urutan field di form),
@@ -64,18 +63,5 @@ func validateBusinessName(name string) error {
 }
 
 func (s *Service) validateCallbackURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || len(raw) > maxCallbackURLLen || u.User != nil {
-		return domain.Invalid("callback_url", "harus URL absolut yang valid")
-	}
-	switch {
-	case u.Scheme == "https":
-		return nil
-	case u.Scheme == "http" && !s.cfg.RequireHTTPSCallback:
-		return nil
-	case u.Scheme == "http":
-		return domain.Invalid("callback_url", "wajib https")
-	default:
-		return domain.Invalid("callback_url", "skema harus http atau https")
-	}
+	return callbackurl.Validate(raw, s.cfg.RequireHTTPSCallback)
 }

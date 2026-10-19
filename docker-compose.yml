@@ -59,6 +59,7 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-development}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-}
       HTTP_PORT: 8080
       # Host = nama service compose, bukan localhost
       DATABASE_URL: postgres://${POSTGRES_USER:-paysim}:${POSTGRES_PASSWORD:-paysim}@postgres:5432/${POSTGRES_DB:-paysim}?sslmode=disable

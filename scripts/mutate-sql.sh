@@ -33,6 +33,9 @@ MUTATIONS=(
 	"ledger-now|db/queries/transactions.sql|s/clock_timestamp\(\)\);/now());/|TestWalletRepoContract_Postgres/created_at"
 	"user-lock-by-token|db/queries/refresh_tokens.sql|s/token_hash = \\\$1\)\nFOR NO KEY UPDATE;/token_hash = \\\$1);/|TestLogoutVsRotate_Postgres/logout\$"
 	"user-lock-by-id|db/queries/refresh_tokens.sql|s/WHERE id = \\\$1 FOR NO KEY UPDATE;/WHERE id = \\\$1;/|TestLogoutVsRotate_Postgres/logout-all"
+	# Status pemilik merchant wajib dari JOIN users (bukan konstanta): API key akun nonaktif → 403.
+	"merchant-owner-active|db/queries/merchants.sql|s/u\.is_active AS owner_active\nFROM merchants m JOIN users u ON u\.id = m\.user_id\nWHERE m\.api_key_hash/true AS owner_active\nFROM merchants m JOIN users u ON u.id = m.user_id\nWHERE m.api_key_hash/|TestPaymentRepoContract_Postgres/merchant_dibaca"
+	"merchant-by-user-owner|db/queries/merchants.sql|s/u\.is_active AS owner_active\nFROM merchants m JOIN users u ON u\.id = m\.user_id\nWHERE m\.user_id/true AS owner_active\nFROM merchants m JOIN users u ON u.id = m.user_id\nWHERE m.user_id/|TestPaymentRepoContract_Postgres/merchant_dibaca"
 	# EKUIVALEN: lock baris token (OF rt) di GetRefreshTokenWithOwnerForUpdate. Rotate sudah
 	# mengunci baris users (LockUserByRefreshTokenHash) sebelum query ini, dan semua jalur yang
 	# mengubah refresh_tokens (Rotate, logout, logout-all) mengambil lock users yang sama → rotasi

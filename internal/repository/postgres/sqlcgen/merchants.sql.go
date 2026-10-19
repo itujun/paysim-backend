@@ -44,3 +44,62 @@ func (q *Queries) CreateMerchant(ctx context.Context, arg CreateMerchantParams) 
 	)
 	return i, err
 }
+
+const getMerchantByAPIKeyHash = `-- name: GetMerchantByAPIKeyHash :one
+SELECT m.id, m.user_id, m.business_name, m.api_key_hash, m.callback_url, m.balance, m.created_at, m.updated_at, u.is_active AS owner_active
+FROM merchants m JOIN users u ON u.id = m.user_id
+WHERE m.api_key_hash = $1
+`
+
+type GetMerchantByAPIKeyHashRow struct {
+	Merchant    Merchant
+	OwnerActive bool
+}
+
+// Lookup Payment API lewat index UNIQUE api_key_hash (SHA-256 hex dari API key).
+func (q *Queries) GetMerchantByAPIKeyHash(ctx context.Context, apiKeyHash string) (GetMerchantByAPIKeyHashRow, error) {
+	row := q.db.QueryRow(ctx, getMerchantByAPIKeyHash, apiKeyHash)
+	var i GetMerchantByAPIKeyHashRow
+	err := row.Scan(
+		&i.Merchant.ID,
+		&i.Merchant.UserID,
+		&i.Merchant.BusinessName,
+		&i.Merchant.ApiKeyHash,
+		&i.Merchant.CallbackUrl,
+		&i.Merchant.Balance,
+		&i.Merchant.CreatedAt,
+		&i.Merchant.UpdatedAt,
+		&i.OwnerActive,
+	)
+	return i, err
+}
+
+const getMerchantByUserID = `-- name: GetMerchantByUserID :one
+SELECT m.id, m.user_id, m.business_name, m.api_key_hash, m.callback_url, m.balance, m.created_at, m.updated_at, u.is_active AS owner_active
+FROM merchants m JOIN users u ON u.id = m.user_id
+WHERE m.user_id = $1
+`
+
+type GetMerchantByUserIDRow struct {
+	Merchant    Merchant
+	OwnerActive bool
+}
+
+// Status pemilik dibaca di query yang sama (JOIN users) — sama dengan query wallet, sehingga
+// akun nonaktif ditolak usecase tanpa query kedua.
+func (q *Queries) GetMerchantByUserID(ctx context.Context, userID uuid.UUID) (GetMerchantByUserIDRow, error) {
+	row := q.db.QueryRow(ctx, getMerchantByUserID, userID)
+	var i GetMerchantByUserIDRow
+	err := row.Scan(
+		&i.Merchant.ID,
+		&i.Merchant.UserID,
+		&i.Merchant.BusinessName,
+		&i.Merchant.ApiKeyHash,
+		&i.Merchant.CallbackUrl,
+		&i.Merchant.Balance,
+		&i.Merchant.CreatedAt,
+		&i.Merchant.UpdatedAt,
+		&i.OwnerActive,
+	)
+	return i, err
+}

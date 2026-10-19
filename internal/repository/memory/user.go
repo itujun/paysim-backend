@@ -10,17 +10,16 @@ import (
 	"github.com/itujun/paysim-backend/internal/domain"
 )
 
-// UserRepository menyimpan users + merchants. Wallet TIDAK disimpan di sini, melainkan di
-// Ledger bersama — wallet hasil register adalah wallet yang sama yang dibaca GetByUserID
-// dan dimutasi WithinTx (setara tabel wallets tunggal di Postgres).
+// UserRepository menyimpan users. Wallet & merchant TIDAK disimpan di sini, melainkan di
+// Ledger bersama — wallet/merchant hasil register adalah baris yang sama yang dibaca reader
+// dan dimutasi WithinTx (setara tabel wallets/merchants tunggal di Postgres).
 //
 // Urutan lock: UserRepository.mu → Ledger.mu, tidak pernah sebaliknya (Ledger tidak
 // mengakses users), jadi keduanya tidak bisa deadlock.
 type UserRepository struct {
-	mu        sync.Mutex
-	users     map[uuid.UUID]domain.User
-	merchants map[uuid.UUID]domain.Merchant // key: user_id
-	ledger    *Ledger
+	mu     sync.Mutex
+	users  map[uuid.UUID]domain.User
+	ledger *Ledger
 }
 
 var _ domain.UserRepository = (*UserRepository)(nil)
@@ -31,9 +30,8 @@ func NewUserRepository(ledger *Ledger) *UserRepository {
 		panic("memory.NewUserRepository: ledger nil")
 	}
 	return &UserRepository{
-		users:     map[uuid.UUID]domain.User{},
-		merchants: map[uuid.UUID]domain.Merchant{},
-		ledger:    ledger,
+		users:  map[uuid.UUID]domain.User{},
+		ledger: ledger,
 	}
 }
 
@@ -56,7 +54,7 @@ func (r *UserRepository) CreateWithMerchant(_ context.Context, u *domain.User, m
 		return err
 	}
 	m.ID, m.UserID, m.CreatedAt, m.UpdatedAt = uuid.Must(uuid.NewV7()), u.ID, u.CreatedAt, u.UpdatedAt
-	r.merchants[u.ID] = *m
+	r.ledger.addMerchant(*m)
 	return nil
 }
 
@@ -115,10 +113,8 @@ func (r *UserRepository) Count() int {
 }
 
 func (r *UserRepository) MerchantOf(userID uuid.UUID) (domain.Merchant, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	m, ok := r.merchants[userID]
-	return m, ok
+	m, err := r.ledger.Merchants().GetByUserID(context.Background(), userID)
+	return m, err == nil
 }
 
 // owner dipakai RefreshTokenRepository untuk meniru JOIN users di dalam transaksi rotasi.

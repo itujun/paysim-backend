@@ -52,6 +52,9 @@ type RateLimitConfig struct {
 	Transfer       Rate `env:"RATE_LIMIT_TRANSFER" envDefault:"20/1m"`        // per user
 	Topup          Rate `env:"RATE_LIMIT_TOPUP" envDefault:"5/1m"`            // per user; tiap request = transaksi Snap
 	SimulatedTopup Rate `env:"RATE_LIMIT_TOPUP_SIMULATED" envDefault:"10/1m"` // per user
+	// Per merchant, berbagi jatah antara Payment API (API key) & dashboard (JWT). Longgar: satu
+	// invoice per pesanan pelanggan; hanya meredam integrasi yang loop.
+	PaymentCreate Rate `env:"RATE_LIMIT_PAYMENT_CREATE" envDefault:"60/1m"`
 }
 
 // Rate = Limit request per Period. Bentuk field sama dengan domain.RateLimit (bisa dikonversi
@@ -93,6 +96,10 @@ type FeatureConfig struct {
 type AppConfig struct {
 	Env      string `env:"APP_ENV" envDefault:"development"`
 	LogLevel string `env:"LOG_LEVEL" envDefault:"info"`
+	// PublicURL opsional: origin frontend (mis. https://paysim.example), dipakai menyusun tautan
+	// yang dibagikan ke pengguna — checkout_url invoice = PublicURL + "/pay/{id}". Kosong =
+	// checkout_url null (merchant menyusun tautan sendiri).
+	PublicURL string `env:"PUBLIC_APP_URL"`
 }
 
 type HTTPConfig struct {
@@ -194,6 +201,7 @@ func Load() (*Config, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
+	cfg.App.PublicURL = strings.TrimRight(cfg.App.PublicURL, "/")
 	return &cfg, nil
 }
 
@@ -225,6 +233,12 @@ func (c *Config) validate() error {
 	}
 	if c.RateLimit.RedisTimeout <= 0 || c.RateLimit.RedisTimeout >= c.HTTP.RequestTimeout {
 		errs = append(errs, errors.New("RATE_LIMIT_REDIS_TIMEOUT harus > 0 dan < HTTP_REQUEST_TIMEOUT"))
+	}
+	if c.App.PublicURL != "" {
+		if u, err := url.Parse(c.App.PublicURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") ||
+			u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			errs = append(errs, errors.New("PUBLIC_APP_URL harus URL absolut http(s):// tanpa query/fragment"))
+		}
 	}
 	errs = append(errs, c.HTTP.validateTrustedProxies(c.App.IsProduction())...)
 	errs = append(errs, c.Midtrans.validate(c.HTTP.RequestTimeout)...)

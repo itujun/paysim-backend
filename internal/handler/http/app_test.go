@@ -17,6 +17,7 @@ import (
 	"github.com/itujun/paysim-backend/internal/middleware"
 	"github.com/itujun/paysim-backend/internal/repository/memory"
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
+	"github.com/itujun/paysim-backend/internal/usecase/payment"
 	"github.com/itujun/paysim-backend/internal/usecase/wallet"
 	"github.com/itujun/paysim-backend/pkg/accesstoken"
 	"github.com/itujun/paysim-backend/pkg/password"
@@ -42,6 +43,7 @@ type appOptions struct {
 	rateLimits     *RateLimits
 	rateClock      func() time.Time // jam limiter memory (nil = time.Now)
 	trustedProxies []string
+	publicURL      string // PUBLIC_APP_URL (checkout_url)
 }
 
 // newTestApp: semua fitur opsional menyala (routePolicy lengkap).
@@ -63,6 +65,9 @@ func newTestAppWith(t *testing.T, opts appOptions) *testApp {
 	idem := memory.NewIdempotencyStore(nil)
 	logCore, logs := observer.New(zap.DebugLevel)
 	walletSvc := wallet.NewService(wallet.Deps{Wallets: ledger, Transactions: ledger, Tx: ledger, Topups: ledger.Topups(), Gateway: gateway})
+
+	paymentSvc := payment.NewService(payment.Deps{Merchants: ledger.Merchants(), Payments: ledger.PaymentRequests()},
+		payment.Config{})
 
 	svc, err := auth.NewService(auth.Deps{Users: users, RefreshTokens: refresh, Hasher: hasher, Tokens: tokens},
 		auth.Config{RefreshTTL: 7 * 24 * time.Hour})
@@ -87,6 +92,8 @@ func newTestAppWith(t *testing.T, opts appOptions) *testApp {
 			Health:         NewHealthHandler(nil),
 			Auth:           NewAuthHandler(svc, CookieConfig{Secure: true}),
 			Wallet:         NewWalletHandler(walletSvc),
+			Payment:        NewPaymentHandler(paymentSvc, opts.publicURL),
+			Merchants:      ledger.Merchants(),
 			Webhook:        NewWebhookHandler(walletSvc),
 			SimulatedTopup: opts.simulatedTopup,
 			Tokens:         tokens,

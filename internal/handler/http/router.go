@@ -19,11 +19,14 @@ type RouterDeps struct {
 	Health         *HealthHandler
 	Auth           *AuthHandler
 	Wallet         *WalletHandler
+	Payment        *PaymentHandler
 	Webhook        *WebhookHandler
 	// SimulatedTopup: daftarkan POST /api/wallet/topup/simulated (ENABLE_SIMULATED_TOPUP).
 	// false → route tidak ada sama sekali (404 natural), bukan handler yang menolak.
 	SimulatedTopup bool
 	Tokens         middleware.TokenVerifier
+	// Merchants: lookup API key Payment API (middleware.APIKeyAuth).
+	Merchants domain.MerchantReader
 	// Idempotency: store + TTL untuk endpoint mutasi uang (header Idempotency-Key wajib).
 	Idempotency middleware.IdempotencyConfig
 	// TrustedProxies: IP/CIDR reverse proxy yang X-Forwarded-For-nya dipercaya (TRUSTED_PROXIES).
@@ -36,7 +39,7 @@ type RouterDeps struct {
 
 // RateLimits: batas per endpoint sensitif (config.RateLimitConfig).
 type RateLimits struct {
-	Register, Login, LoginEmail, Refresh, Logout, Transfer, Topup, SimulatedTopup domain.RateLimit
+	Register, Login, LoginEmail, Refresh, Logout, Transfer, Topup, SimulatedTopup, PaymentCreate domain.RateLimit
 }
 
 // Nama policy rate limit: bagian key Redis (ratelimit:{nama}:{subjek}) & header RateLimit-Policy.
@@ -50,6 +53,7 @@ const (
 	rlTransfer       = "wallet.transfer"
 	rlTopup          = "wallet.topup"
 	rlSimulatedTopup = "wallet.topup_simulated"
+	rlPaymentCreate  = "payment.create" // per merchant, berbagi antara API key & dashboard
 )
 
 // Nama endpoint di key Idempotency (idempotency:{user_id}:{endpoint}:{key}) — bagian dari
@@ -57,6 +61,9 @@ const (
 const (
 	idemTransfer       = "wallet.transfer"
 	idemSimulatedTopup = "wallet.topup_simulated"
+	// Dua route create payment berbagi scope: key yang sama lewat API key atau dashboard =
+	// operasi yang sama milik merchant yang sama.
+	idemPaymentCreate = "payment.create"
 )
 
 // NewRouter merakit middleware global dan seluruh route API.
@@ -150,6 +157,24 @@ func NewRouter(d RouterDeps) *gin.Engine {
 			walletGroup.POST("/topup/simulated", byUser(rlSimulatedTopup, d.RateLimits.SimulatedTopup),
 				middleware.Idempotency(d.Idempotency, idemSimulatedTopup), d.Wallet.SimulateTopup)
 		}
+	}
+
+	// Create payment: satu handler, dua pintu masuk. Rate limit & Idempotency sama persis
+	// (Principal yang sama), sehingga kuota dan replay tidak bisa diakali dengan pindah jalur.
+	createPayment := []gin.HandlerFunc{
+		byUser(rlPaymentCreate, d.RateLimits.PaymentCreate),
+		middleware.Idempotency(d.Idempotency, idemPaymentCreate),
+		d.Payment.Create,
+	}
+	// Payment API server-to-server: API key merchant (Authorization: Bearer psk_...), bukan JWT.
+	paymentsAPI := api.Group("/payments", middleware.APIKeyAuth(d.Merchants))
+	{
+		paymentsAPI.POST("", createPayment...)
+	}
+	// Dashboard merchant (JWT): API key tidak boleh ada di browser.
+	merchantGroup := authed.Group("/merchant", middleware.RequireRole(domain.RoleMerchant))
+	{
+		merchantGroup.POST("/payments", createPayment...)
 	}
 
 	return r

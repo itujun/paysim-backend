@@ -11,13 +11,21 @@ import (
 
 // Kode SQLSTATE & nama constraint yang diterjemahkan ke error domain.
 const (
-	sqlstateUniqueViolation = "23505"
-	constraintUsersEmail    = "users_email_key" // nama default Postgres untuk UNIQUE(email) di 000001
+	sqlstateUniqueViolation     = "23505"
+	sqlstateForeignKeyViolation = "23503"
+	constraintUsersEmail        = "users_email_key" // nama default Postgres untuk UNIQUE(email) di 000001
+	// FK default 000009 (payment_requests.merchant_id → merchants).
+	constraintPaymentRequestsMerchant = "payment_requests_merchant_id_fkey"
 )
 
 func isUniqueViolation(err error, constraint string) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == sqlstateUniqueViolation && pgErr.ConstraintName == constraint
+}
+
+func isFKViolation(err error, constraint string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == sqlstateForeignKeyViolation && pgErr.ConstraintName == constraint
 }
 
 // notFound menerjemahkan pgx.ErrNoRows → domain.ErrNotFound; error lain diteruskan apa adanya.
