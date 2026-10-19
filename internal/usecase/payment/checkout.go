@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -60,6 +61,28 @@ type CheckoutResult struct {
 	ReferenceID  uuid.UUID
 	WalletID     uuid.UUID
 	BalanceAfter domain.Money // saldo wallet pembayar setelah bayar
+	newPayment   bool         // false = rekonstruksi (tidak ada event baru)
+}
+
+// paymentSucceededData: isi "data" webhook payment.succeeded. Uang = string desimal (Money).
+func paymentSucceededData(p domain.PaymentRequest, ref uuid.UUID) any {
+	return struct {
+		PaymentID   uuid.UUID            `json:"payment_id"`
+		MerchantID  uuid.UUID            `json:"merchant_id"`
+		Amount      domain.Money         `json:"amount"`
+		Currency    string               `json:"currency"`
+		Status      domain.PaymentStatus `json:"status"`
+		Description *string              `json:"description"`
+		PaidAt      *time.Time           `json:"paid_at"`
+		ReferenceID uuid.UUID            `json:"reference_id"`
+	}{p.ID, p.MerchantID, p.Amount, "IDR", p.Status, p.Description, utcPtr(p.PaidAt), ref}
+}
+
+func utcPtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	return new(t.UTC())
 }
 
 // Checkout membayar invoice dengan saldo wallet: debit wallet + credit merchant + entri ledger
@@ -154,14 +177,27 @@ func (s *Service) Checkout(ctx context.Context, in CheckoutInput) (CheckoutResul
 		if err := r.Payments.UpdateStatus(ctx, paid); err != nil {
 			return err
 		}
+		// Outbox: event masuk di tx yang sama — commit bersama pembayaran, rollback bersamanya.
+		// Target = callback invoice (default merchant atau override saat create).
+		event, err := domain.NewWebhookLog(m.ID, new(p.ID), domain.WebhookPaymentSucceeded, p.CallbackURL,
+			paymentSucceededData(paid, in.ReferenceID), s.now())
+		if err != nil {
+			return err
+		}
+		if err := r.Webhooks.Enqueue(ctx, event); err != nil {
+			return err
+		}
 		res = checkoutResult(paid, out)
+		res.newPayment = true
 		return nil
 	})
 	if err != nil {
 		return CheckoutResult{}, err
 	}
-	// Webhook payment.succeeded ke merchant: T2.6–T2.7 (enqueue di tx yang sama lewat webhook_logs).
-	return res, nil // tidak ada I/O setelah COMMIT
+	if res.newPayment && s.notifier != nil {
+		s.notifier.Notify() // non-blocking; bukan I/O yang bisa gagal setelah COMMIT
+	}
+	return res, nil
 }
 
 // checkoutResult disusun dari invoice + entri payment_out — sumber yang sama untuk pembayaran

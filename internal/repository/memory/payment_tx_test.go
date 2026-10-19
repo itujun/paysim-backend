@@ -123,3 +123,15 @@ func TestTxScope_EntryRequiresLockedParents(t *testing.T) {
 		})
 	}
 }
+
+func TestWebhookEnqueue_RequiresLockedMerchant(t *testing.T) {
+	l, m, _, _ := seedInvoice(t)
+	w, err := domain.NewWebhookLog(m.ID, nil, domain.WebhookPaymentSucceeded, "https://x.test", nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = l.WithinTx(context.Background(), func(ctx context.Context, r domain.Repos) error { return r.Webhooks.Enqueue(ctx, w) })
+	if !errors.Is(err, errParentNotLocked) {
+		t.Fatalf("err = %v; want errParentNotLocked", err)
+	}
+}

@@ -256,3 +256,49 @@ func TestGetCheckout(t *testing.T) {
 		t.Errorf("tidak ada: %v", err)
 	}
 }
+
+func TestCheckout_EnqueuesWebhookOnce(t *testing.T) {
+	e := newEnv(t, Config{})
+	m, p := e.invoice(t, 10_000_00)
+	w := e.payer(50_000_00)
+	if _, err := e.pay(w, p, uuid.Must(uuid.NewV7())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pay(w, p, uuid.Must(uuid.NewV7())); err != nil { // rekonstruksi: tanpa event baru
+		t.Fatal(err)
+	}
+	all := e.ledger.Webhooks().All()
+	if len(all) != 1 || all[0].EventType != domain.WebhookPaymentSucceeded || all[0].MerchantID != m.ID ||
+		all[0].Status != domain.WebhookPending || all[0].TargetURL != p.CallbackURL {
+		t.Fatalf("outbox = %+v; want satu payment.succeeded pending", all)
+	}
+	// Checkout gagal (saldo kurang) → rollback, tanpa event.
+	_, p2 := e.invoice(t, 10_000_00)
+	if _, err := e.pay(e.payer(1), p2, uuid.Must(uuid.NewV7())); !errors.Is(err, domain.ErrInsufficientBalance) {
+		t.Fatal(err)
+	}
+	if n := len(e.ledger.Webhooks().All()); n != 1 {
+		t.Errorf("%d event; want 1 (checkout gagal tidak meninggalkan event)", n)
+	}
+}
+
+type countNotifier struct{ n int }
+
+func (c *countNotifier) Notify() { c.n++ }
+
+// Dispatcher dibangunkan hanya untuk pembayaran baru (event baru di outbox), bukan rekonstruksi.
+func TestCheckout_NotifiesDispatcherOnlyForNewPayment(t *testing.T) {
+	e := newEnv(t, Config{})
+	n := &countNotifier{}
+	e.svc.notifier = n
+	_, p := e.invoice(t, 1_00)
+	w := e.payer(10_00)
+	for range 3 {
+		if _, err := e.pay(w, p, uuid.Must(uuid.NewV7())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n.n != 1 {
+		t.Fatalf("Notify %d kali; want 1", n.n)
+	}
+}

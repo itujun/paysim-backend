@@ -30,6 +30,7 @@ func (m *TxManager) WithinTx(ctx context.Context, fn func(ctx context.Context, r
 			Topups:       topupTxRepo{q: q},
 			Payments:     paymentTxRepo{q: q},
 			Merchants:    merchantTxRepo{q: q},
+			Webhooks:     webhookTxRepo{q: q},
 		})
 	})
 }

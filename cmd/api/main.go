@@ -16,6 +16,7 @@ import (
 	"github.com/itujun/paysim-backend/internal/config"
 	"github.com/itujun/paysim-backend/internal/domain"
 	"github.com/itujun/paysim-backend/internal/external/midtrans"
+	"github.com/itujun/paysim-backend/internal/external/webhookhttp"
 	httphandler "github.com/itujun/paysim-backend/internal/handler/http"
 	"github.com/itujun/paysim-backend/internal/middleware"
 	"github.com/itujun/paysim-backend/internal/repository/memory"
@@ -105,7 +106,9 @@ func run() error {
 	})
 
 	merchants := postgres.NewMerchantRepository(pool)
+	webhookSignal := worker.NewSignal() // checkout membangunkan dispatcher setelah COMMIT
 	paymentSvc := payment.NewService(payment.Deps{
+		Notifier:  webhookSignal,
 		Merchants: merchants,
 		Payments:  postgres.NewPaymentRequestRepository(pool),
 		Wallets:   postgres.NewWalletReader(pool),
@@ -169,6 +172,20 @@ func run() error {
 	}()
 	workers.Go(func() {
 		worker.Run(ctx, log, worker.PaymentExpiry(paymentSvc, log, cfg.Worker.PaymentExpiryInterval, cfg.Worker.PaymentExpiryBatch))
+	})
+	deliverer := webhook.NewDeliverer(webhook.DeliveryDeps{
+		Repo: postgres.NewWebhookDeliveryRepository(pool),
+		Sender: webhookhttp.New(webhookhttp.Config{
+			Timeout: cfg.Webhook.Timeout, AllowPrivate: cfg.Webhook.AllowPrivateTargets,
+		}),
+		Secrets: secrets,
+		Policy:  domain.RetryPolicy{MaxAttempts: cfg.Webhook.MaxAttempts, Base: cfg.Webhook.RetryBase, Jitter: 0.2},
+		Lease:   cfg.Webhook.Lease(),
+	})
+	workers.Go(func() {
+		worker.Run(ctx, log, worker.WebhookDispatch(deliverer, log, webhookSignal, worker.WebhookDispatchConfig{
+			Interval: cfg.Webhook.PollInterval, Workers: cfg.Webhook.Workers, Timeout: cfg.Webhook.RunTimeout(),
+		}))
 	})
 
 	srv := &http.Server{

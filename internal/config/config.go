@@ -43,7 +43,26 @@ type WebhookConfig struct {
 	// webhook merchant di DB. Wajib — tanpa kunci, merchant tidak bisa didaftarkan. Mengganti kunci
 	// membuat secret tersimpan tidak terbaca (merchant wajib rotate).
 	SecretKey string `env:"WEBHOOK_SECRET_KEY,required,notEmpty"`
+
+	// Pengiriman (T2.7–T2.8): per percobaan, jumlah percobaan maksimum (PRD US3.3: 5), jeda
+	// retry pertama (berlipat dua per percobaan: 30s, 1m, 2m, 4m), pengiriman serentak, polling.
+	Timeout      time.Duration `env:"WEBHOOK_TIMEOUT" envDefault:"10s"`
+	MaxAttempts  int           `env:"WEBHOOK_MAX_ATTEMPTS" envDefault:"5"`
+	RetryBase    time.Duration `env:"WEBHOOK_RETRY_BASE" envDefault:"30s"`
+	Workers      int           `env:"WEBHOOK_WORKERS" envDefault:"5"`
+	PollInterval time.Duration `env:"WEBHOOK_POLL_INTERVAL" envDefault:"5s"`
+	// AllowPrivateTargets mematikan proteksi SSRF (target localhost/jaringan privat) — HANYA dev
+	// lokal (merchant demo di localhost). Menyala di production → WARN saat startup.
+	AllowPrivateTargets bool `env:"WEBHOOK_ALLOW_PRIVATE_TARGETS" envDefault:"false"`
 }
+
+// RunTimeout: batas satu putaran dispatcher. Batch = Workers×2 dengan Workers serentak → paling
+// lama dua gelombang kirim berurutan.
+func (c WebhookConfig) RunTimeout() time.Duration { return 2*c.Timeout + 10*time.Second }
+
+// Lease: event yang diklaim tersembunyi dari worker lain lebih lama dari satu putaran penuh,
+// sehingga tidak pernah dikirim ganda oleh proses yang masih hidup.
+func (c WebhookConfig) Lease() time.Duration { return c.RunTimeout() + 30*time.Second }
 
 // SecretKeyBytes: SecretKey yang sudah didekode (tervalidasi saat Load).
 func (c WebhookConfig) SecretKeyBytes() []byte {
@@ -205,6 +224,9 @@ func (c *Config) Warnings() []string {
 	if !c.RateLimit.Enabled && c.App.IsProduction() {
 		w = append(w, "RATE_LIMIT_ENABLED=false di APP_ENV=production: login/register/transfer tanpa rate limit")
 	}
+	if c.Webhook.AllowPrivateTargets && c.App.IsProduction() {
+		w = append(w, "WEBHOOK_ALLOW_PRIVATE_TARGETS=true di APP_ENV=production: proteksi SSRF webhook mati")
+	}
 	return w
 }
 
@@ -263,6 +285,10 @@ func (c *Config) validate() error {
 	}
 	if b, err := base64.StdEncoding.DecodeString(c.Webhook.SecretKey); err != nil || len(b) != 32 {
 		errs = append(errs, errors.New("WEBHOOK_SECRET_KEY harus base64 dari tepat 32 byte (buat dengan: openssl rand -base64 32)"))
+	}
+	if w := c.Webhook; w.Timeout <= 0 || w.Timeout > 30*time.Second || w.MaxAttempts < 1 || w.MaxAttempts > 20 ||
+		w.RetryBase < time.Second || w.Workers < 1 || w.Workers > 50 || w.PollInterval < time.Second {
+		errs = append(errs, errors.New("WEBHOOK_*: TIMEOUT 0-30s, MAX_ATTEMPTS 1-20, RETRY_BASE ≥ 1s, WORKERS 1-50, POLL_INTERVAL ≥ 1s"))
 	}
 	if c.Worker.PaymentExpiryInterval < time.Second {
 		errs = append(errs, errors.New("PAYMENT_EXPIRY_INTERVAL minimal 1s"))

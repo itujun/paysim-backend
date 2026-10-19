@@ -25,8 +25,14 @@ type Deps struct {
 	Payments  domain.PaymentRequestRepository
 	Wallets   domain.WalletReader // checkout: wallet pembayar
 	Tx        domain.TxManager    // checkout: debit wallet + credit merchant atomik
-	Now       func() time.Time    // nil = time.Now; diganti di test
+	// Notifier dibangunkan setelah COMMIT checkout agar webhook langsung dikirim (tanpa menunggu
+	// polling worker). nil = hanya polling. Kehilangan sinyal aman: event sudah di outbox.
+	Notifier Notifier
+	Now      func() time.Time // nil = time.Now; diganti di test
 }
+
+// Notifier: sinyal non-blocking ke dispatcher webhook (worker).
+type Notifier interface{ Notify() }
 
 type Config struct {
 	// RequireHTTPSCallback: callback_url override wajib https (production), sama dengan register.
@@ -38,6 +44,7 @@ type Service struct {
 	payments  domain.PaymentRequestRepository
 	wallets   domain.WalletReader
 	tx        domain.TxManager
+	notifier  Notifier
 	cfg       Config
 	now       func() time.Time
 }
@@ -46,7 +53,7 @@ func NewService(d Deps, cfg Config) *Service {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Service{merchants: d.Merchants, payments: d.Payments, wallets: d.Wallets, tx: d.Tx, cfg: cfg, now: d.Now}
+	return &Service{merchants: d.Merchants, payments: d.Payments, wallets: d.Wallets, tx: d.Tx, notifier: d.Notifier, cfg: cfg, now: d.Now}
 }
 
 // CreateInput: satu bentuk untuk dua jalur (Payment API dengan API key & dashboard dengan JWT);

@@ -84,3 +84,16 @@ func TestLedger_PaymentContract(t *testing.T) {
 		}
 	})
 }
+
+func TestLedger_WebhookContract(t *testing.T) {
+	repotest.RunWebhookRepoContract(t, func(*testing.T) repotest.WebhookFixture {
+		l := memory.NewLedger()
+		return repotest.WebhookFixture{
+			Tx:       l,
+			Delivery: l.Webhooks(),
+			Payment: repotest.PaymentFixture{
+				Users: memory.NewUserRepository(l), Merchants: l.Merchants(), Payments: l.PaymentRequests(), Settings: l.Merchants(),
+			},
+		}
+	})
+}

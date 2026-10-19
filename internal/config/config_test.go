@@ -67,6 +67,10 @@ func TestLoad_Defaults(t *testing.T) {
 		rl.SimulatedTopup != (Rate{10, time.Minute}) || rl.PaymentCreate != (Rate{60, time.Minute}) || rl.Checkout != (Rate{20, time.Minute}) || rl.WebhookSecret != (Rate{5, time.Hour}) {
 		t.Errorf("default rate limit tidak sesuai: %+v proxies=%v", rl, cfg.HTTP.TrustedProxies)
 	}
+	if w := cfg.Webhook; w.Timeout != 10*time.Second || w.MaxAttempts != 5 || w.RetryBase != 30*time.Second ||
+		w.Workers != 5 || w.PollInterval != 5*time.Second || w.AllowPrivateTargets || w.Lease() <= w.RunTimeout() || w.RunTimeout() <= w.Timeout {
+		t.Errorf("default webhook tidak sesuai: %+v", w)
+	}
 	if w := cfg.Worker; w.PaymentExpiryInterval != time.Minute || w.PaymentExpiryBatch != 500 {
 		t.Errorf("default worker tidak sesuai: %+v", w)
 	}
@@ -123,6 +127,12 @@ func TestLoad_FailFast(t *testing.T) {
 		{"midtrans finish url skema lain", map[string]string{"MIDTRANS_FINISH_URL": "javascript:alert(1)"}},
 		{"webhook secret key bukan base64", map[string]string{"WEBHOOK_SECRET_KEY": "bukan-base64!"}},
 		{"webhook secret key 16 byte", map[string]string{"WEBHOOK_SECRET_KEY": "AAECAwQFBgcICQoLDA0ODw=="}},
+		{"webhook timeout nol", map[string]string{"WEBHOOK_TIMEOUT": "0s"}},
+		{"webhook timeout > 30s", map[string]string{"WEBHOOK_TIMEOUT": "31s"}},
+		{"webhook max attempts nol", map[string]string{"WEBHOOK_MAX_ATTEMPTS": "0"}},
+		{"webhook workers nol", map[string]string{"WEBHOOK_WORKERS": "0"}},
+		{"webhook retry base < 1s", map[string]string{"WEBHOOK_RETRY_BASE": "500ms"}},
+		{"webhook poll < 1s", map[string]string{"WEBHOOK_POLL_INTERVAL": "100ms"}},
 		{"webhook secret key kosong", map[string]string{"WEBHOOK_SECRET_KEY": ""}},
 		{"public url relatif", map[string]string{"PUBLIC_APP_URL": "/pay"}},
 		{"public url skema lain", map[string]string{"PUBLIC_APP_URL": "javascript:alert(1)"}},
@@ -249,5 +259,19 @@ func TestLoad_WebhookSecretKey(t *testing.T) {
 	b := cfg.Webhook.SecretKeyBytes()
 	if len(b) != 32 || b[0] != 0 || b[31] != 31 {
 		t.Errorf("SecretKeyBytes = %v", b)
+	}
+}
+
+func TestWarnings_WebhookPrivateTargetsInProduction(t *testing.T) {
+	setRequired(t)
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("TRUSTED_PROXIES", "172.18.0.0/16")
+	t.Setenv("WEBHOOK_ALLOW_PRIVATE_TARGETS", "true")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := cfg.Warnings(); len(w) != 1 || !strings.Contains(w[0], "WEBHOOK_ALLOW_PRIVATE_TARGETS") {
+		t.Errorf("Warnings = %v", w)
 	}
 }

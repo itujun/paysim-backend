@@ -94,19 +94,21 @@ sequenceDiagram
     participant M as Callback URL Merchant
 
     U->>API: POST /payments/{id}/pay
-    API->>DB: BEGIN; SELECT wallet FOR UPDATE
-    API->>DB: UPDATE wallet & balance merchant; INSERT transactions
-    API->>DB: UPDATE payment_requests SET status='paid'; COMMIT
-    API->>W: enqueue webhook job (channel)
-    API-->>U: 200 OK
-    W->>M: POST callback_url (payload + HMAC signature)
+    API->>DB: BEGIN; lock payment_requests → wallets → merchants (FOR NO KEY UPDATE)
+    API->>DB: UPDATE saldo wallet & merchant; INSERT transactions ×2
+    API->>DB: UPDATE payment_requests SET status='paid'
+    API->>DB: INSERT webhook_logs (pending) — outbox, tx yang sama; COMMIT
+    API->>W: sinyal bangun (non-blocking, tanpa data)
+    API-->>U: 201 Created
+    W->>DB: klaim + lease (UPDATE … SKIP LOCKED RETURNING)
+    W->>M: POST callback_url + PaySim-Signature (HMAC-SHA256 secret merchant)
     alt merchant respons 2xx
         M-->>W: 200 OK
-        W->>DB: UPDATE webhook_logs SET status='delivered'
+        W->>DB: status='delivered' (WHERE attempt_count = percobaan ini)
     else gagal / timeout
         M-->>W: error/timeout
-        W->>DB: status='retrying', next_retry_at=...
-        Note over W: diambil ulang oleh retry scanner (Bagian 5)
+        W->>DB: status='retrying', next_retry_at = now + 30s·2^(n-1) ±20%
+        Note over W: diklaim ulang oleh dispatcher yang sama saat jatuh tempo; percobaan ke-5 gagal → 'failed'
     end
 ```
 
@@ -114,8 +116,7 @@ Poin penting: API merespons ke user **segera setelah pembayaran tercatat**, tanp
 
 ## 5. Background Workers
 
-- **Webhook delivery pool** — N goroutine (mis. 5–10) membaca dari buffered channel; tiap job = satu percobaan POST ke `callback_url` merchant dengan payload bertanda tangan HMAC. Sukses → `webhook_logs.status = 'delivered'`. Gagal → `status = 'retrying'` + `next_retry_at` dihitung pakai exponential backoff.
-- **Retry scanner** — goroutine terpisah, jalan tiap mis. 30 detik, cari baris `webhook_logs` dengan `status = 'retrying'` dan `next_retry_at <= now()`, kirim ulang ke channel yang sama. Berhenti setelah percobaan maksimal tercapai → `status = 'failed'` (tetap terlihat di admin panel, US5.2).
+- **Webhook dispatcher** ✅ T2.7–T2.8 — satu job `worker.WebhookDispatch` (polling `WEBHOOK_POLL_INTERVAL` + dibangunkan sinyal setelah checkout) mengklaim event `pending`/`retrying` yang jatuh tempo dengan **lease** (`SKIP LOCKED`), lalu mengirim paling banyak `WEBHOOK_WORKERS` serentak lewat `external/webhookhttp` (proteksi SSRF di level dial). Sukses → `delivered`; gagal → `retrying` + backoff eksponensial; percobaan maksimal (5) → `failed` (terlihat di admin, US5.2). Pengiriman pertama dan retry lewat jalur yang sama — tidak ada retry scanner terpisah. At-least-once: merchant men-dedupe lewat `PaySim-Event-Id`.
 - **Invoice-expiry scanner** — goroutine ticker serupa, tandai `payment_requests` yang `status = 'pending'` dan lewat `expires_at` jadi `status = 'expired'`. ✅ T2.3: `worker.Run` + job `PaymentExpiry` (default tiap 1 menit, batch 500), `FOR NO KEY UPDATE SKIP LOCKED` sehingga invoice yang sedang dikunci checkout dilewati, bukan ditunggu. Checkout tetap memeriksa `expires_at` sendiri (scanner bisa terlambat).
 - Semua goroutine ini didaftarkan ke `context` yang sama dengan HTTP server, supaya `graceful shutdown` (NFR di PRD) menunggu job yang sedang berjalan selesai dulu sebelum proses benar-benar berhenti.
 

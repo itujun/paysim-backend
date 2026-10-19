@@ -20,6 +20,9 @@ type Job struct {
 	// berikutnya selamanya. Wajib > 0.
 	Timeout time.Duration
 	Run     func(ctx context.Context) error
+	// Wake (opsional): sinyal untuk menjalankan putaran sekarang tanpa menunggu Interval
+	// (mis. webhook baru masuk outbox). Putaran tetap tidak tumpang tindih.
+	Wake <-chan struct{}
 }
 
 // Run menjalankan job sekali saat start, lalu setiap Interval sampai ctx batal. Putaran tidak
@@ -41,6 +44,7 @@ func Run(ctx context.Context, log *zap.Logger, job Job) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-job.Wake: // nil channel = tidak pernah siap
 		}
 	}
 }

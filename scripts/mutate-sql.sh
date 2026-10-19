@@ -46,6 +46,13 @@ MUTATIONS=(
 	# serentak tidak hilang).
 	"payment-lock|db/queries/payment_requests.sql|s/WHERE id = \\\$1 FOR NO KEY UPDATE;/WHERE id = \\\$1;/|TestCheckoutSuite_Postgres/20_user"
 	"merchant-lock|db/queries/merchants.sql|s/\nFOR NO KEY UPDATE OF m;/;/|TestCheckoutSuite_Postgres/20_invoice"
+	# Outbox webhook (T2.7–T2.8): klaim tidak menunggu baris terkunci, lease menyembunyikan event,
+	# attempt_count = token percobaan, hasil basi tidak menimpa, hanya event jatuh tempo.
+	"webhook-claim-skip-locked|db/queries/webhook_logs.sql|s/FOR NO KEY UPDATE SKIP LOCKED/FOR NO KEY UPDATE/|TestClaimDue_SkipsLockedRows_Postgres"
+	"webhook-claim-lease|db/queries/webhook_logs.sql|s/next_retry_at = \@lease_until::timestamptz/next_retry_at = LEAST(\@lease_until::timestamptz, \@now::timestamptz)/|TestWebhookRepoContract_Postgres/klaim"
+	"webhook-claim-attempt|db/queries/webhook_logs.sql|s/attempt_count = w\.attempt_count \+ 1/attempt_count = w.attempt_count/|TestWebhookRepoContract_Postgres"
+	"webhook-save-guard|db/queries/webhook_logs.sql|s/ AND attempt_count = \@attempt_count;/ AND (attempt_count = \@attempt_count OR true);/|TestWebhookRepoContract_Postgres/SaveResult"
+	"webhook-claim-due|db/queries/webhook_logs.sql|s/AND next_retry_at <= \@now::timestamptz//|TestWebhookRepoContract_Postgres"
 	# EKUIVALEN: lock baris token (OF rt) di GetRefreshTokenWithOwnerForUpdate. Rotate sudah
 	# mengunci baris users (LockUserByRefreshTokenHash) sebelum query ini, dan semua jalur yang
 	# mengubah refresh_tokens (Rotate, logout, logout-all) mengambil lock users yang sama → rotasi
@@ -79,8 +86,11 @@ for m in "${MUTATIONS[@]}"; do
 	[[ -n $ONLY && $ONLY != "$name" ]] && continue
 	log="$logs/$name.log"
 
+	# Dibandingkan dengan salinan sebelum mutasi (bukan git diff): query yang belum di-commit /
+	# file baru yang belum di-track ikut bisa diuji.
+	cp "$file" "$logs/before"
 	perl -0pi -e "$expr" "$file"
-	if git diff --quiet -- "$file"; then
+	if cmp -s "$file" "$logs/before"; then
 		result=TIDAK-BERLAKU
 	elif ! { $SQLC generate && go vet -tags integration "$PKG"; } >"$log" 2>&1; then
 		result=INVALID

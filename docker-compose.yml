@@ -67,6 +67,8 @@ services:
       # Compose langsung gagal (bukan app yang crash) jika belum diisi di .env
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET wajib diisi di .env (openssl rand -base64 48)}
       WEBHOOK_SECRET_KEY: ${WEBHOOK_SECRET_KEY:?WEBHOOK_SECRET_KEY wajib diisi di .env (openssl rand -base64 32)}
+      # Compose = dev/demo lokal: merchant contoh boleh di jaringan lokal kecuali dimatikan di .env
+      WEBHOOK_ALLOW_PRIVATE_TARGETS: ${WEBHOOK_ALLOW_PRIVATE_TARGETS:-true}
       MIDTRANS_SERVER_KEY: ${MIDTRANS_SERVER_KEY:?MIDTRANS_SERVER_KEY wajib diisi di .env (dashboard Midtrans → Access Keys)}
       MIDTRANS_CLIENT_KEY: ${MIDTRANS_CLIENT_KEY:-}
       MIDTRANS_ENV: ${MIDTRANS_ENV:-sandbox}
