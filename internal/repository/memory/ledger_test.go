@@ -72,7 +72,7 @@ func TestLedger_PaymentContract(t *testing.T) {
 		l := memory.NewLedger()
 		users := memory.NewUserRepository(l)
 		return repotest.PaymentFixture{
-			Users: users, Merchants: l.Merchants(), Payments: l.PaymentRequests(),
+			Users: users, Merchants: l.Merchants(), Payments: l.PaymentRequests(), Settings: l.Merchants(),
 			SetOwnerActive: func(_ *testing.T, userID uuid.UUID, active bool) { l.SetOwnerActive(userID, active) },
 			SetPaid: func(t *testing.T, p domain.PaymentRequest, userID uuid.UUID, at time.Time) {
 				t.Helper()

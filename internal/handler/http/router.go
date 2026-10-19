@@ -20,6 +20,7 @@ type RouterDeps struct {
 	Auth           *AuthHandler
 	Wallet         *WalletHandler
 	Payment        *PaymentHandler
+	Merchant       *MerchantHandler
 	Webhook        *WebhookHandler
 	// SimulatedTopup: daftarkan POST /api/wallet/topup/simulated (ENABLE_SIMULATED_TOPUP).
 	// false → route tidak ada sama sekali (404 natural), bukan handler yang menolak.
@@ -39,7 +40,7 @@ type RouterDeps struct {
 
 // RateLimits: batas per endpoint sensitif (config.RateLimitConfig).
 type RateLimits struct {
-	Register, Login, LoginEmail, Refresh, Logout, Transfer, Topup, SimulatedTopup, PaymentCreate, Checkout domain.RateLimit
+	Register, Login, LoginEmail, Refresh, Logout, Transfer, Topup, SimulatedTopup, PaymentCreate, Checkout, WebhookSecret domain.RateLimit
 }
 
 // Nama policy rate limit: bagian key Redis (ratelimit:{nama}:{subjek}) & header RateLimit-Policy.
@@ -55,6 +56,7 @@ const (
 	rlSimulatedTopup = "wallet.topup_simulated"
 	rlPaymentCreate  = "payment.create" // per merchant, berbagi antara API key & dashboard
 	rlCheckout       = "payment.checkout"
+	rlWebhookSecret  = "merchant.webhook_secret" // rotasi secret: jarang, dibatasi ketat
 )
 
 // Nama endpoint di key Idempotency (idempotency:{user_id}:{endpoint}:{key}) — bagian dari
@@ -184,6 +186,8 @@ func NewRouter(d RouterDeps) *gin.Engine {
 	merchantGroup := authed.Group("/merchant", middleware.RequireRole(domain.RoleMerchant))
 	{
 		merchantGroup.POST("/payments", createPayment...)
+		merchantGroup.POST("/webhook-secret/rotate", byUser(rlWebhookSecret, d.RateLimits.WebhookSecret),
+			d.Merchant.RotateWebhookSecret)
 	}
 
 	return r

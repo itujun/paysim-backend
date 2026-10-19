@@ -3,6 +3,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -33,6 +34,21 @@ type Config struct {
 	Idempotency IdempotencyConfig
 	RateLimit   RateLimitConfig
 	Worker      WorkerConfig
+	Webhook     WebhookConfig
+}
+
+// WebhookConfig: webhook keluar PaySim → merchant.
+type WebhookConfig struct {
+	// SecretKey: kunci AES-256 (base64 standar, tepat 32 byte) untuk mengenkripsi secret HMAC
+	// webhook merchant di DB. Wajib — tanpa kunci, merchant tidak bisa didaftarkan. Mengganti kunci
+	// membuat secret tersimpan tidak terbaca (merchant wajib rotate).
+	SecretKey string `env:"WEBHOOK_SECRET_KEY,required,notEmpty"`
+}
+
+// SecretKeyBytes: SecretKey yang sudah didekode (tervalidasi saat Load).
+func (c WebhookConfig) SecretKeyBytes() []byte {
+	b, _ := base64.StdEncoding.DecodeString(c.SecretKey)
+	return b
 }
 
 // WorkerConfig: job latar belakang di proses API (internal/worker).
@@ -64,7 +80,8 @@ type RateLimitConfig struct {
 	// Per merchant, berbagi jatah antara Payment API (API key) & dashboard (JWT). Longgar: satu
 	// invoice per pesanan pelanggan; hanya meredam integrasi yang loop.
 	PaymentCreate Rate `env:"RATE_LIMIT_PAYMENT_CREATE" envDefault:"60/1m"`
-	Checkout      Rate `env:"RATE_LIMIT_CHECKOUT" envDefault:"20/1m"` // per user, setara transfer
+	Checkout      Rate `env:"RATE_LIMIT_CHECKOUT" envDefault:"20/1m"`      // per user, setara transfer
+	WebhookSecret Rate `env:"RATE_LIMIT_WEBHOOK_SECRET" envDefault:"5/1h"` // per merchant, rotasi secret
 }
 
 // Rate = Limit request per Period. Bentuk field sama dengan domain.RateLimit (bisa dikonversi
@@ -243,6 +260,9 @@ func (c *Config) validate() error {
 	}
 	if c.RateLimit.RedisTimeout <= 0 || c.RateLimit.RedisTimeout >= c.HTTP.RequestTimeout {
 		errs = append(errs, errors.New("RATE_LIMIT_REDIS_TIMEOUT harus > 0 dan < HTTP_REQUEST_TIMEOUT"))
+	}
+	if b, err := base64.StdEncoding.DecodeString(c.Webhook.SecretKey); err != nil || len(b) != 32 {
+		errs = append(errs, errors.New("WEBHOOK_SECRET_KEY harus base64 dari tepat 32 byte (buat dengan: openssl rand -base64 32)"))
 	}
 	if c.Worker.PaymentExpiryInterval < time.Second {
 		errs = append(errs, errors.New("PAYMENT_EXPIRY_INTERVAL minimal 1s"))

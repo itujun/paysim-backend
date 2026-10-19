@@ -98,6 +98,8 @@ type registerMerchantResponse struct {
 	User     userResponse     `json:"user"`
 	Merchant merchantResponse `json:"merchant"`
 	APIKey   string           `json:"api_key"`
+	// WebhookSecret: kunci HMAC verifikasi webhook PaySim (header PaySim-Signature). Sekali tampil.
+	WebhookSecret string `json:"webhook_secret"`
 }
 
 func toUserResponse(u *domain.User) userResponse {
@@ -137,7 +139,7 @@ func (h *AuthHandler) RegisterMerchant(c *gin.Context) {
 		writeAuthError(c, err)
 		return
 	}
-	// API key plaintext hanya muncul sekali di sini — jangan sampai di-cache proxy/browser.
+	// API key & webhook secret plaintext hanya muncul sekali di sini — jangan sampai di-cache proxy/browser.
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusCreated, registerMerchantResponse{
 		User: toUserResponse(res.User),
@@ -147,7 +149,8 @@ func (h *AuthHandler) RegisterMerchant(c *gin.Context) {
 			CallbackURL:  res.Merchant.CallbackURL,
 			Balance:      res.Merchant.Balance,
 		},
-		APIKey: res.APIKey,
+		APIKey:        res.APIKey,
+		WebhookSecret: res.WebhookSecret,
 	})
 }
 

@@ -43,10 +43,11 @@ func (r *UserRepository) CreateWithMerchant(ctx context.Context, u *domain.User,
 			return err
 		}
 		merchantRow, err := q.CreateMerchant(ctx, sqlcgen.CreateMerchantParams{
-			UserID:       userRow.ID,
-			BusinessName: m.BusinessName,
-			ApiKeyHash:   m.APIKeyHash,
-			CallbackUrl:  m.CallbackURL,
+			UserID:           userRow.ID,
+			BusinessName:     m.BusinessName,
+			ApiKeyHash:       m.APIKeyHash,
+			CallbackUrl:      m.CallbackURL,
+			WebhookSecretEnc: m.WebhookSecretEnc,
 		})
 		if err != nil {
 			return fmt.Errorf("postgres: create merchant: %w", err)
@@ -118,8 +119,10 @@ func toDomainMerchant(r sqlcgen.Merchant) (domain.Merchant, error) {
 		BusinessName: r.BusinessName,
 		APIKeyHash:   r.ApiKeyHash,
 		CallbackURL:  r.CallbackUrl,
-		Balance:      balance,
-		CreatedAt:    r.CreatedAt,
-		UpdatedAt:    r.UpdatedAt,
+		// nil (bukan slice kosong) untuk NULL: "belum punya secret".
+		WebhookSecretEnc: r.WebhookSecretEnc,
+		Balance:          balance,
+		CreatedAt:        r.CreatedAt,
+		UpdatedAt:        r.UpdatedAt,
 	}, nil
 }

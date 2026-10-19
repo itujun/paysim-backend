@@ -1,6 +1,7 @@
 package repotest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -17,6 +18,7 @@ type PaymentFixture struct {
 	Users     domain.UserRepository
 	Merchants domain.MerchantReader
 	Payments  domain.PaymentRequestRepository
+	Settings  domain.MerchantSettingsRepository
 	// SetOwnerActive mengubah users.is_active.
 	SetOwnerActive func(t *testing.T, userID uuid.UUID, active bool)
 	// SetPaid menandai invoice paid langsung (setara UPDATE manual; checkout baru ada di T2.4).
@@ -90,6 +92,45 @@ func RunPaymentRepoContract(t *testing.T, factory func(t *testing.T) PaymentFixt
 			if err != nil || got.OwnerActive {
 				t.Errorf("via %s setelah nonaktif: OwnerActive=%v err=%v", name, got.OwnerActive, err)
 			}
+		}
+	})
+
+	t.Run("webhook secret: tanpa secret = nil, set → terbaca identik di semua jalur baca", func(t *testing.T) {
+		f := factory(t)
+		m, key := f.SeedMerchant(t)
+		got, err := f.Merchants.GetByID(ctx, m.ID)
+		if err != nil || got.WebhookSecretEnc != nil {
+			t.Fatalf("merchant tanpa secret: enc=%v err=%v; want nil", got.WebhookSecretEnc, err)
+		}
+		enc := []byte{1, 0, 255, 7, 42}
+		if err := f.Settings.SetWebhookSecret(ctx, m.ID, enc); err != nil {
+			t.Fatal(err)
+		}
+		reads := map[string]func() (domain.Merchant, error){
+			"id":      func() (domain.Merchant, error) { return f.Merchants.GetByID(ctx, m.ID) },
+			"user":    func() (domain.Merchant, error) { return f.Merchants.GetByUserID(ctx, m.UserID) },
+			"api key": func() (domain.Merchant, error) { return f.Merchants.GetByAPIKeyHash(ctx, randtoken.Hash(key)) },
+		}
+		for name, read := range reads {
+			if got, err := read(); err != nil || !bytes.Equal(got.WebhookSecretEnc, enc) {
+				t.Errorf("via %s: enc=%v err=%v", name, got.WebhookSecretEnc, err)
+			}
+		}
+		if err := f.Settings.SetWebhookSecret(ctx, uuid.Must(uuid.NewV7()), enc); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("merchant asing: %v", err)
+		}
+	})
+
+	t.Run("webhook secret dari register tersimpan", func(t *testing.T) {
+		f := factory(t)
+		enc := []byte{9, 8, 7}
+		u := domain.User{Email: "m-" + uuid.NewString() + "@mail.com", PasswordHash: "x", Role: domain.RoleMerchant}
+		m := domain.Merchant{BusinessName: "Toko", APIKeyHash: uuid.NewString(), CallbackURL: "https://x.test", WebhookSecretEnc: enc}
+		if err := f.Users.CreateWithMerchant(ctx, &u, &m); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := f.Merchants.GetByID(ctx, m.ID); err != nil || !bytes.Equal(got.WebhookSecretEnc, enc) {
+			t.Fatalf("enc=%v err=%v; want %v", got.WebhookSecretEnc, err, enc)
 		}
 	})
 

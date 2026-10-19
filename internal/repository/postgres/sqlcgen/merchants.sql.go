@@ -13,16 +13,17 @@ import (
 )
 
 const createMerchant = `-- name: CreateMerchant :one
-INSERT INTO merchants (user_id, business_name, api_key_hash, callback_url)
-VALUES ($1, $2, $3, $4)
-RETURNING id, user_id, business_name, api_key_hash, callback_url, balance, created_at, updated_at
+INSERT INTO merchants (user_id, business_name, api_key_hash, callback_url, webhook_secret_enc)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, user_id, business_name, api_key_hash, callback_url, balance, created_at, updated_at, webhook_secret_enc
 `
 
 type CreateMerchantParams struct {
-	UserID       uuid.UUID
-	BusinessName string
-	ApiKeyHash   string
-	CallbackUrl  string
+	UserID           uuid.UUID
+	BusinessName     string
+	ApiKeyHash       string
+	CallbackUrl      string
+	WebhookSecretEnc []byte
 }
 
 func (q *Queries) CreateMerchant(ctx context.Context, arg CreateMerchantParams) (Merchant, error) {
@@ -31,6 +32,7 @@ func (q *Queries) CreateMerchant(ctx context.Context, arg CreateMerchantParams) 
 		arg.BusinessName,
 		arg.ApiKeyHash,
 		arg.CallbackUrl,
+		arg.WebhookSecretEnc,
 	)
 	var i Merchant
 	err := row.Scan(
@@ -42,12 +44,13 @@ func (q *Queries) CreateMerchant(ctx context.Context, arg CreateMerchantParams) 
 		&i.Balance,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WebhookSecretEnc,
 	)
 	return i, err
 }
 
 const getMerchantByAPIKeyHash = `-- name: GetMerchantByAPIKeyHash :one
-SELECT m.id, m.user_id, m.business_name, m.api_key_hash, m.callback_url, m.balance, m.created_at, m.updated_at, u.is_active AS owner_active
+SELECT m.id, m.user_id, m.business_name, m.api_key_hash, m.callback_url, m.balance, m.created_at, m.updated_at, m.webhook_secret_enc, u.is_active AS owner_active
 FROM merchants m JOIN users u ON u.id = m.user_id
 WHERE m.api_key_hash = $1
 `
@@ -70,13 +73,14 @@ func (q *Queries) GetMerchantByAPIKeyHash(ctx context.Context, apiKeyHash string
 		&i.Merchant.Balance,
 		&i.Merchant.CreatedAt,
 		&i.Merchant.UpdatedAt,
+		&i.Merchant.WebhookSecretEnc,
 		&i.OwnerActive,
 	)
 	return i, err
 }
 
 const getMerchantByID = `-- name: GetMerchantByID :one
-SELECT m.id, m.user_id, m.business_name, m.api_key_hash, m.callback_url, m.balance, m.created_at, m.updated_at, u.is_active AS owner_active
+SELECT m.id, m.user_id, m.business_name, m.api_key_hash, m.callback_url, m.balance, m.created_at, m.updated_at, m.webhook_secret_enc, u.is_active AS owner_active
 FROM merchants m JOIN users u ON u.id = m.user_id
 WHERE m.id = $1
 `
@@ -98,13 +102,14 @@ func (q *Queries) GetMerchantByID(ctx context.Context, id uuid.UUID) (GetMerchan
 		&i.Merchant.Balance,
 		&i.Merchant.CreatedAt,
 		&i.Merchant.UpdatedAt,
+		&i.Merchant.WebhookSecretEnc,
 		&i.OwnerActive,
 	)
 	return i, err
 }
 
 const getMerchantByUserID = `-- name: GetMerchantByUserID :one
-SELECT m.id, m.user_id, m.business_name, m.api_key_hash, m.callback_url, m.balance, m.created_at, m.updated_at, u.is_active AS owner_active
+SELECT m.id, m.user_id, m.business_name, m.api_key_hash, m.callback_url, m.balance, m.created_at, m.updated_at, m.webhook_secret_enc, u.is_active AS owner_active
 FROM merchants m JOIN users u ON u.id = m.user_id
 WHERE m.user_id = $1
 `
@@ -128,13 +133,14 @@ func (q *Queries) GetMerchantByUserID(ctx context.Context, userID uuid.UUID) (Ge
 		&i.Merchant.Balance,
 		&i.Merchant.CreatedAt,
 		&i.Merchant.UpdatedAt,
+		&i.Merchant.WebhookSecretEnc,
 		&i.OwnerActive,
 	)
 	return i, err
 }
 
 const lockMerchantByID = `-- name: LockMerchantByID :one
-SELECT m.id, m.user_id, m.business_name, m.api_key_hash, m.callback_url, m.balance, m.created_at, m.updated_at, u.is_active AS owner_active
+SELECT m.id, m.user_id, m.business_name, m.api_key_hash, m.callback_url, m.balance, m.created_at, m.updated_at, m.webhook_secret_enc, u.is_active AS owner_active
 FROM merchants m JOIN users u ON u.id = m.user_id
 WHERE m.id = $1
 FOR NO KEY UPDATE OF m
@@ -160,6 +166,7 @@ func (q *Queries) LockMerchantByID(ctx context.Context, id uuid.UUID) (LockMerch
 		&i.Merchant.Balance,
 		&i.Merchant.CreatedAt,
 		&i.Merchant.UpdatedAt,
+		&i.Merchant.WebhookSecretEnc,
 		&i.OwnerActive,
 	)
 	return i, err
@@ -176,6 +183,24 @@ type UpdateMerchantBalanceParams struct {
 
 func (q *Queries) UpdateMerchantBalance(ctx context.Context, arg UpdateMerchantBalanceParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateMerchantBalance, arg.ID, arg.Balance)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateMerchantWebhookSecret = `-- name: UpdateMerchantWebhookSecret :execrows
+UPDATE merchants SET webhook_secret_enc = $2, updated_at = now() WHERE id = $1
+`
+
+type UpdateMerchantWebhookSecretParams struct {
+	ID               uuid.UUID
+	WebhookSecretEnc []byte
+}
+
+// Rotasi secret webhook: secret lama langsung tidak berlaku (pengiriman berikutnya memakai yang baru).
+func (q *Queries) UpdateMerchantWebhookSecret(ctx context.Context, arg UpdateMerchantWebhookSecretParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateMerchantWebhookSecret, arg.ID, arg.WebhookSecretEnc)
 	if err != nil {
 		return 0, err
 	}

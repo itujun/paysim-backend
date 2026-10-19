@@ -30,6 +30,8 @@ type Deps struct {
 	RefreshTokens domain.RefreshTokenRepository
 	Hasher        PasswordHasher
 	Tokens        TokenIssuer
+	// Secrets mengenkripsi secret webhook merchant saat register (pkg/secretbox).
+	Secrets domain.SecretCipher
 }
 
 type Config struct {
@@ -43,6 +45,7 @@ type Service struct {
 	refreshTokens domain.RefreshTokenRepository
 	hasher        PasswordHasher
 	tokens        TokenIssuer
+	secrets       domain.SecretCipher
 	cfg           Config
 	now           func() time.Time // diganti di test
 
@@ -62,6 +65,7 @@ func NewService(d Deps, cfg Config) (*Service, error) {
 		refreshTokens: d.RefreshTokens,
 		hasher:        d.Hasher,
 		tokens:        d.Tokens,
+		secrets:       d.Secrets,
 		cfg:           cfg,
 		now:           time.Now,
 		dummyHash:     dummy,

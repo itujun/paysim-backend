@@ -21,6 +21,7 @@ func TestPaymentRepoContract_Postgres(t *testing.T) {
 			Users:     postgres.NewUserRepository(pool),
 			Merchants: postgres.NewMerchantRepository(pool),
 			Payments:  postgres.NewPaymentRequestRepository(pool),
+			Settings:  postgres.NewMerchantRepository(pool),
 			SetOwnerActive: func(t *testing.T, userID uuid.UUID, active bool) {
 				t.Helper()
 				if _, err := pool.Exec(context.Background(), `UPDATE users SET is_active = $1 WHERE id = $2`, active, userID); err != nil {

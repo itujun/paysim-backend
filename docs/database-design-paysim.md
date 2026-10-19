@@ -134,6 +134,7 @@ erDiagram
 | business_name | TEXT NOT NULL | |
 | api_key_hash | TEXT UNIQUE NOT NULL | Hash, bukan plaintext — sama prinsip dengan password |
 | callback_url | TEXT NOT NULL | Default webhook target |
+| webhook_secret_enc | BYTEA | Secret HMAC webhook terenkripsi AES-256-GCM (kunci env `WEBHOOK_SECRET_KEY`); NULL = merchant sebelum T2.6, belum punya secret (migrasi `000010`) |
 | balance | NUMERIC(19,2) NOT NULL DEFAULT 0 | CHECK (balance >= 0) |
 
 **`topups`** (top-up via Midtrans — gerbang idempotensi webhook)
@@ -488,8 +489,9 @@ Mengikuti dependency foreign key, sesuai konvensi `golang-migrate`. Migrasi yang
 7. `000007_create_topups` ✅ — sebelum T1.13; gerbang idempotensi webhook Midtrans (sisipan, bukan bagian rencana awal)
 8. `000008_add_topups_source` ✅ — T1.16 (top-up simulasi memakai tabel `topups`; sisipan)
 9. `000009_create_payment_requests` ✅ — T2.1, sekaligus `fk_transactions_payment_request`, `chk_transactions_payment_request` (entri payment/refund ⇔ menunjuk invoice), dan UNIQUE parsial `uq_transactions_payment_request_type` (maks. satu entri per invoice per tipe)
-10. `000010_create_refunds`
-11. `000011_create_webhook_logs`
+10. `000010_add_merchants_webhook_secret` ✅ — T2.6, `merchants.webhook_secret_enc BYTEA` (nullable, terenkripsi AES-256-GCM)
+11. `000011_create_webhook_logs` — T2.7 (dikerjakan sebelum refund)
+12. `000012_create_refunds`
 
 ## 8. Langkah Selanjutnya
 

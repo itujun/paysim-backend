@@ -16,7 +16,10 @@ type Merchant struct {
 	BusinessName string
 	APIKeyHash   string // SHA-256 hex dari API key; plaintext hanya ditampilkan sekali saat register
 	CallbackURL  string
-	Balance      Money
+	// WebhookSecretEnc: secret HMAC webhook terenkripsi (SecretCipher). nil = belum punya
+	// (merchant lama sebelum T2.6) — webhook tidak dikirim tanpa tanda tangan.
+	WebhookSecretEnc []byte
+	Balance          Money
 	// OwnerActive: users.is_active pemilik merchant (dibaca di query yang sama, JOIN users).
 	// Selalu terisi dari jalur baca MerchantReader; tidak bermakna pada hasil CreateWithMerchant.
 	OwnerActive bool
@@ -57,6 +60,22 @@ type MerchantReader interface {
 	// GetByAPIKeyHash: lookup lewat index UNIQUE api_key_hash — jalur Payment API (API key).
 	GetByAPIKeyHash(ctx context.Context, hash string) (Merchant, error)
 }
+
+// MerchantSettingsRepository: pengaturan merchant di luar transaksi saldo.
+type MerchantSettingsRepository interface {
+	// SetWebhookSecret mengganti secret webhook terenkripsi. ErrNotFound bila merchant tidak ada.
+	SetWebhookSecret(ctx context.Context, merchantID uuid.UUID, enc []byte) error
+}
+
+// SecretCipher mengenkripsi secret yang harus bisa dibaca kembali (secret HMAC webhook).
+// Implementasi: pkg/secretbox (AES-256-GCM). Open gagal = kunci salah / data rusak.
+type SecretCipher interface {
+	Seal(plaintext []byte) ([]byte, error)
+	Open(ciphertext []byte) ([]byte, error)
+}
+
+// WebhookSecretPrefix menandai secret webhook PaySim (mudah dikenali bila bocor).
+const WebhookSecretPrefix = "whsec_"
 
 // MerchantTxRepository hanya tersedia lewat Repos di dalam TxManager.WithinTx (saldo merchant
 // hanya berubah setelah barisnya dikunci). Urutan lock kanonik jalur invoice:

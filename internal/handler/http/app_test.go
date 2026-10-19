@@ -19,8 +19,10 @@ import (
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
 	"github.com/itujun/paysim-backend/internal/usecase/payment"
 	"github.com/itujun/paysim-backend/internal/usecase/wallet"
+	"github.com/itujun/paysim-backend/internal/usecase/webhook"
 	"github.com/itujun/paysim-backend/pkg/accesstoken"
 	"github.com/itujun/paysim-backend/pkg/password"
+	"github.com/itujun/paysim-backend/pkg/secretbox"
 )
 
 // testApp merakit aplikasi ASLI (router, middleware, handler, usecase, JWT, Argon2) di atas
@@ -34,6 +36,7 @@ type testApp struct {
 	gateway *stubGateway             // pengganti Midtrans; satu-satunya I/O eksternal
 	idem    *memory.IdempotencyStore // pengganti Redis
 	logs    *observer.ObservedLogs
+	secrets *secretbox.Box // cipher secret webhook (test membuka secret tersimpan)
 }
 
 // appOptions: konfigurasi router yang berbeda antar deployment (feature flag).
@@ -71,7 +74,12 @@ func newTestAppWith(t *testing.T, opts appOptions) *testApp {
 	},
 		payment.Config{})
 
-	svc, err := auth.NewService(auth.Deps{Users: users, RefreshTokens: refresh, Hasher: hasher, Tokens: tokens},
+	secrets, err := secretbox.New(bytes.Repeat([]byte{9}, secretbox.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	webhookSvc := webhook.NewService(webhook.Deps{Merchants: ledger.Merchants(), Settings: ledger.Merchants(), Secrets: secrets})
+	svc, err := auth.NewService(auth.Deps{Users: users, RefreshTokens: refresh, Hasher: hasher, Tokens: tokens, Secrets: secrets},
 		auth.Config{RefreshTTL: 7 * 24 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +103,7 @@ func newTestAppWith(t *testing.T, opts appOptions) *testApp {
 			Auth:           NewAuthHandler(svc, CookieConfig{Secure: true}),
 			Wallet:         NewWalletHandler(walletSvc),
 			Payment:        NewPaymentHandler(paymentSvc, opts.publicURL),
+			Merchant:       NewMerchantHandler(webhookSvc),
 			Merchants:      ledger.Merchants(),
 			Webhook:        NewWebhookHandler(walletSvc),
 			SimulatedTopup: opts.simulatedTopup,
@@ -104,6 +113,7 @@ func newTestAppWith(t *testing.T, opts appOptions) *testApp {
 			},
 		}),
 		users: users, ledger: ledger, refresh: refresh, tokens: tokens, gateway: gateway, idem: idem, logs: logs,
+		secrets: secrets,
 	}
 }
 

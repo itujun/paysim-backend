@@ -91,8 +91,9 @@ var routePolicy = map[string]access{
 	"POST /api/payments":          merchantKey.limited(rlPaymentCreate),
 	"POST /api/merchant/payments": merchantOnly.limited(rlPaymentCreate),
 	// Checkout invoice oleh user (path /payments sama dengan Payment API, autentikasi JWT).
-	"GET /api/payments/:id":      userOnly.exemptLimit("baca, halaman checkout"),
-	"POST /api/payments/:id/pay": userOnly.limited(rlCheckout),
+	"GET /api/payments/:id":                    userOnly.exemptLimit("baca, halaman checkout"),
+	"POST /api/payments/:id/pay":               userOnly.limited(rlCheckout),
+	"POST /api/merchant/webhook-secret/rotate": merchantOnly.limited(rlWebhookSecret),
 }
 
 func registeredRoutes(t *testing.T, h http.Handler) []string {

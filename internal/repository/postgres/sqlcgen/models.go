@@ -12,14 +12,15 @@ import (
 )
 
 type Merchant struct {
-	ID           uuid.UUID
-	UserID       uuid.UUID
-	BusinessName string
-	ApiKeyHash   string
-	CallbackUrl  string
-	Balance      pgtype.Numeric
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	ID               uuid.UUID
+	UserID           uuid.UUID
+	BusinessName     string
+	ApiKeyHash       string
+	CallbackUrl      string
+	Balance          pgtype.Numeric
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	WebhookSecretEnc []byte
 }
 
 type PaymentRequest struct {

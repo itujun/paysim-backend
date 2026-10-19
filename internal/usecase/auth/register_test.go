@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/itujun/paysim-backend/internal/domain"
 	"github.com/itujun/paysim-backend/internal/repository/memory"
 	"github.com/itujun/paysim-backend/pkg/randtoken"
+	"github.com/itujun/paysim-backend/pkg/secretbox"
 )
 
 // testEnv mengumpulkan service beserta semua fake-nya agar test bisa memeriksa efek samping.
@@ -34,7 +36,7 @@ func newEnv(t *testing.T, cfg Config) *testEnv {
 	e := &testEnv{users: newFakeUserRepo(), hasher: &fakeHasher{}, tokens: &fakeTokenIssuer{exp: testAccessExp}}
 	e.refresh = &fakeRefreshRepo{RefreshTokenRepository: memory.NewRefreshTokenRepository(e.users.UserRepository)}
 	svc, err := NewService(Deps{
-		Users: e.users, RefreshTokens: e.refresh, Hasher: e.hasher, Tokens: e.tokens,
+		Users: e.users, RefreshTokens: e.refresh, Hasher: e.hasher, Tokens: e.tokens, Secrets: testCipher(t),
 	}, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -158,6 +160,36 @@ func TestRegisterMerchant_Success(t *testing.T) {
 	if stored.APIKeyHash != randtoken.Hash(res.APIKey) || strings.Contains(stored.APIKeyHash, res.APIKey) {
 		t.Error("API key hash tidak sesuai / plaintext tersimpan")
 	}
+	// Secret webhook: plaintext hanya di response; tersimpan terenkripsi dan bisa dibuka kembali.
+	if !strings.HasPrefix(res.WebhookSecret, domain.WebhookSecretPrefix) || len(res.WebhookSecret) < 40 {
+		t.Errorf("webhook secret = %q", res.WebhookSecret)
+	}
+	if bytes.Contains(stored.WebhookSecretEnc, []byte(res.WebhookSecret)) {
+		t.Error("webhook secret tersimpan plaintext")
+	}
+	if plain, err := testCipher(t).Open(stored.WebhookSecretEnc); err != nil || string(plain) != res.WebhookSecret {
+		t.Errorf("secret tersimpan tidak bisa dibuka ke nilai yang dikembalikan: %q %v", plain, err)
+	}
+}
+
+func TestRegisterMerchant_WithoutCipherFailsClosed(t *testing.T) {
+	e := newEnv(t, Config{})
+	e.svc.secrets = nil
+	if _, err := e.svc.RegisterMerchant(context.Background(), validMerchantInput()); err == nil {
+		t.Fatal("register tanpa SecretCipher berhasil — merchant tersimpan tanpa secret")
+	}
+	if e.users.Count() != 0 {
+		t.Error("user tersimpan walau register gagal")
+	}
+}
+
+func testCipher(t *testing.T) *secretbox.Box {
+	t.Helper()
+	box, err := secretbox.New(bytes.Repeat([]byte{7}, secretbox.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return box
 }
 
 func TestRegisterMerchant_APIKeyUnique(t *testing.T) {

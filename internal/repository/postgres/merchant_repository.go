@@ -79,3 +79,16 @@ func (r merchantTxRepo) UpdateBalance(ctx context.Context, id uuid.UUID, newBala
 	}
 	return nil
 }
+
+var _ domain.MerchantSettingsRepository = MerchantRepository{}
+
+func (r MerchantRepository) SetWebhookSecret(ctx context.Context, merchantID uuid.UUID, enc []byte) error {
+	n, err := r.q.UpdateMerchantWebhookSecret(ctx, sqlcgen.UpdateMerchantWebhookSecretParams{ID: merchantID, WebhookSecretEnc: enc})
+	if err != nil {
+		return fmt.Errorf("postgres: set webhook secret: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("postgres: set webhook secret merchant %s: %w", merchantID, domain.ErrNotFound)
+	}
+	return nil
+}

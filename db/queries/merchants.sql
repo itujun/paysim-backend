@@ -1,7 +1,11 @@
 -- name: CreateMerchant :one
-INSERT INTO merchants (user_id, business_name, api_key_hash, callback_url)
-VALUES ($1, $2, $3, $4)
+INSERT INTO merchants (user_id, business_name, api_key_hash, callback_url, webhook_secret_enc)
+VALUES ($1, $2, $3, $4, $5)
 RETURNING *;
+
+-- Rotasi secret webhook: secret lama langsung tidak berlaku (pengiriman berikutnya memakai yang baru).
+-- name: UpdateMerchantWebhookSecret :execrows
+UPDATE merchants SET webhook_secret_enc = $2, updated_at = now() WHERE id = $1;
 
 -- Status pemilik dibaca di query yang sama (JOIN users) — sama dengan query wallet, sehingga
 -- akun nonaktif ditolak usecase tanpa query kedua.

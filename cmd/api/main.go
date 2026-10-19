@@ -24,10 +24,12 @@ import (
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
 	"github.com/itujun/paysim-backend/internal/usecase/payment"
 	"github.com/itujun/paysim-backend/internal/usecase/wallet"
+	"github.com/itujun/paysim-backend/internal/usecase/webhook"
 	"github.com/itujun/paysim-backend/internal/worker"
 	"github.com/itujun/paysim-backend/pkg/accesstoken"
 	"github.com/itujun/paysim-backend/pkg/logger"
 	"github.com/itujun/paysim-backend/pkg/password"
+	"github.com/itujun/paysim-backend/pkg/secretbox"
 )
 
 func main() {
@@ -70,11 +72,16 @@ func run() error {
 
 	// Wiring dependency: repository → usecase → handler (arah dependency ke dalam).
 	tokens := accesstoken.NewManager(cfg.Auth.JWTSecret, cfg.Auth.JWTIssuer, cfg.Auth.AccessTTL)
+	secrets, err := secretbox.New(cfg.Webhook.SecretKeyBytes())
+	if err != nil {
+		return err
+	}
 	authSvc, err := auth.NewService(auth.Deps{
 		Users:         postgres.NewUserRepository(pool),
 		RefreshTokens: postgres.NewRefreshTokenRepository(pool),
 		Hasher:        password.NewHasher(password.DefaultParams, 0),
 		Tokens:        tokens,
+		Secrets:       secrets,
 	}, auth.Config{
 		RequireHTTPSCallback: cfg.App.IsProduction(),
 		RefreshTTL:           cfg.Auth.RefreshTTL,
@@ -105,6 +112,8 @@ func run() error {
 		Tx:        postgres.NewTxManager(pool),
 	}, payment.Config{RequireHTTPSCallback: cfg.App.IsProduction()})
 
+	webhookSvc := webhook.NewService(webhook.Deps{Merchants: merchants, Settings: merchants, Secrets: secrets})
+
 	if cfg.App.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -118,6 +127,7 @@ func run() error {
 		Auth:           httphandler.NewAuthHandler(authSvc, httphandler.CookieConfig{Secure: cfg.App.SecureCookies()}),
 		Wallet:         httphandler.NewWalletHandler(walletSvc),
 		Payment:        httphandler.NewPaymentHandler(paymentSvc, cfg.App.PublicURL),
+		Merchant:       httphandler.NewMerchantHandler(webhookSvc),
 		Merchants:      merchants,
 		Webhook:        httphandler.NewWebhookHandler(walletSvc),
 		SimulatedTopup: cfg.Features.SimulatedTopup,
@@ -146,6 +156,7 @@ func run() error {
 			SimulatedTopup: domain.RateLimit(cfg.RateLimit.SimulatedTopup),
 			PaymentCreate:  domain.RateLimit(cfg.RateLimit.PaymentCreate),
 			Checkout:       domain.RateLimit(cfg.RateLimit.Checkout),
+			WebhookSecret:  domain.RateLimit(cfg.RateLimit.WebhookSecret),
 		},
 	})
 

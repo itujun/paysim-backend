@@ -34,6 +34,7 @@ func setRequired(t *testing.T) {
 	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
 	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
 	t.Setenv("MIDTRANS_SERVER_KEY", "SB-Mid-server-test")
+	t.Setenv("WEBHOOK_SECRET_KEY", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=") // byte 0..31
 }
 
 func TestLoad_Defaults(t *testing.T) {
@@ -63,7 +64,7 @@ func TestLoad_Defaults(t *testing.T) {
 		rl.Register != (Rate{10, time.Hour}) || rl.Login != (Rate{10, time.Minute}) ||
 		rl.LoginEmail != (Rate{10, 15 * time.Minute}) || rl.Refresh != (Rate{30, time.Minute}) || rl.Logout != (Rate{30, time.Minute}) ||
 		rl.Transfer != (Rate{20, time.Minute}) || rl.Topup != (Rate{5, time.Minute}) ||
-		rl.SimulatedTopup != (Rate{10, time.Minute}) || rl.PaymentCreate != (Rate{60, time.Minute}) || rl.Checkout != (Rate{20, time.Minute}) {
+		rl.SimulatedTopup != (Rate{10, time.Minute}) || rl.PaymentCreate != (Rate{60, time.Minute}) || rl.Checkout != (Rate{20, time.Minute}) || rl.WebhookSecret != (Rate{5, time.Hour}) {
 		t.Errorf("default rate limit tidak sesuai: %+v proxies=%v", rl, cfg.HTTP.TrustedProxies)
 	}
 	if w := cfg.Worker; w.PaymentExpiryInterval != time.Minute || w.PaymentExpiryBatch != 500 {
@@ -120,6 +121,9 @@ func TestLoad_FailFast(t *testing.T) {
 		{"midtrans notification url relatif", map[string]string{"MIDTRANS_NOTIFICATION_URL": "/api/webhooks/midtrans"}},
 		{"midtrans finish url relatif", map[string]string{"MIDTRANS_FINISH_URL": "/user/topups/finish"}},
 		{"midtrans finish url skema lain", map[string]string{"MIDTRANS_FINISH_URL": "javascript:alert(1)"}},
+		{"webhook secret key bukan base64", map[string]string{"WEBHOOK_SECRET_KEY": "bukan-base64!"}},
+		{"webhook secret key 16 byte", map[string]string{"WEBHOOK_SECRET_KEY": "AAECAwQFBgcICQoLDA0ODw=="}},
+		{"webhook secret key kosong", map[string]string{"WEBHOOK_SECRET_KEY": ""}},
 		{"public url relatif", map[string]string{"PUBLIC_APP_URL": "/pay"}},
 		{"public url skema lain", map[string]string{"PUBLIC_APP_URL": "javascript:alert(1)"}},
 		{"public url dengan query", map[string]string{"PUBLIC_APP_URL": "https://paysim.test/?x=1"}},
@@ -233,5 +237,17 @@ func TestLoad_PublicURL(t *testing.T) {
 		if cfg.App.PublicURL != want {
 			t.Errorf("PUBLIC_APP_URL %q → %q; want %q (tanpa garis miring akhir)", in, cfg.App.PublicURL, want)
 		}
+	}
+}
+
+func TestLoad_WebhookSecretKey(t *testing.T) {
+	setRequired(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := cfg.Webhook.SecretKeyBytes()
+	if len(b) != 32 || b[0] != 0 || b[31] != 31 {
+		t.Errorf("SecretKeyBytes = %v", b)
 	}
 }

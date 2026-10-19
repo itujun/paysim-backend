@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 
@@ -57,4 +58,21 @@ func (l *Ledger) addMerchant(m domain.Merchant) {
 	defer l.mu.Unlock()
 	m.OwnerActive = true
 	l.merchants[m.ID] = m
+}
+
+var _ domain.MerchantSettingsRepository = MerchantRepository{}
+
+func (r MerchantRepository) SetWebhookSecret(ctx context.Context, merchantID uuid.UUID, enc []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.l.mu.Lock()
+	defer r.l.mu.Unlock()
+	m, ok := r.l.merchants[merchantID]
+	if !ok {
+		return fmt.Errorf("memory: merchant %s: %w", merchantID, domain.ErrNotFound)
+	}
+	m.WebhookSecretEnc = bytes.Clone(enc)
+	r.l.merchants[merchantID] = m
+	return nil
 }

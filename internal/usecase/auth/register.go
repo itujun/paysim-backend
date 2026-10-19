@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/itujun/paysim-backend/internal/domain"
+	"github.com/itujun/paysim-backend/internal/usecase/webhooksecret"
 	"github.com/itujun/paysim-backend/pkg/randtoken"
 )
 
@@ -27,6 +28,8 @@ type RegisterMerchantResult struct {
 	User     *domain.User
 	Merchant *domain.Merchant
 	APIKey   string // plaintext — hanya ada di response register, tidak pernah disimpan
+	// WebhookSecret plaintext — hanya di response register; tersimpan terenkripsi (bisa di-rotate).
+	WebhookSecret string
 }
 
 // RegisterUser membuat akun end-user beserta wallet bersaldo 0 (atomik di repository).
@@ -67,10 +70,14 @@ func (s *Service) RegisterMerchant(ctx context.Context, in RegisterMerchantInput
 		return nil, err
 	}
 	apiKey := randtoken.New(apiKeyPrefix)
+	secret, enc, err := webhooksecret.New(s.secrets)
+	if err != nil {
+		return nil, err
+	}
 	u := &domain.User{Email: email, PasswordHash: hash, Role: domain.RoleMerchant}
-	m := &domain.Merchant{BusinessName: name, APIKeyHash: randtoken.Hash(apiKey), CallbackURL: callback}
+	m := &domain.Merchant{BusinessName: name, APIKeyHash: randtoken.Hash(apiKey), CallbackURL: callback, WebhookSecretEnc: enc}
 	if err := s.users.CreateWithMerchant(ctx, u, m); err != nil {
 		return nil, err
 	}
-	return &RegisterMerchantResult{User: u, Merchant: m, APIKey: apiKey}, nil
+	return &RegisterMerchantResult{User: u, Merchant: m, APIKey: apiKey, WebhookSecret: secret}, nil
 }
