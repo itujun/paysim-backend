@@ -150,3 +150,70 @@ func TestCreate_MerchantMissing(t *testing.T) {
 		t.Fatalf("err = %v; want ErrMerchantMissing (bukan ErrNotFound)", err)
 	}
 }
+
+// fakeExpirer: repo yang mengembalikan hasil per panggilan ExpireDue (sisa method tidak dipakai).
+type fakeExpirer struct {
+	domain.PaymentRequestRepository
+	results []int
+	err     error // dikembalikan bersama hasil terakhir
+	nows    []time.Time
+}
+
+func (f *fakeExpirer) ExpireDue(_ context.Context, now time.Time, limit int) (int, error) {
+	f.nows = append(f.nows, now)
+	n := f.results[0]
+	f.results = f.results[1:]
+	if n > limit {
+		panic("fake: hasil > limit")
+	}
+	if len(f.results) == 0 {
+		return n, f.err
+	}
+	return n, nil
+}
+
+func TestExpireDue_DrainsBatches(t *testing.T) {
+	e := newEnv(t, Config{})
+	m := e.merchant(t)
+	for range 7 {
+		if _, err := e.svc.Create(context.Background(), CreateInput{MerchantUserID: m.UserID, Amount: 100, ExpiresIn: ptr(int64(300))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Jam usecase maju melewati batas semua invoice.
+	e.svc.now = func() time.Time { return fixedNow.Add(10 * time.Minute) }
+	n, err := e.svc.ExpireDue(context.Background(), 3)
+	if err != nil || n != 7 {
+		t.Fatalf("n=%d err=%v; want 7 (3+3+1)", n, err)
+	}
+	if n, _ := e.svc.ExpireDue(context.Background(), 3); n != 0 {
+		t.Errorf("putaran kedua: %d; want 0", n)
+	}
+}
+
+func TestExpireDue_StopsOnPartialBatchAndError(t *testing.T) {
+	f := &fakeExpirer{results: []int{3, 3, 1, 3}}
+	svc := NewService(Deps{Payments: f, Now: func() time.Time { return fixedNow }}, Config{})
+	if n, err := svc.ExpireDue(context.Background(), 3); n != 7 || err != nil {
+		t.Fatalf("n=%d err=%v; want 7", n, err)
+	}
+	if len(f.nows) != 3 {
+		t.Errorf("%d panggilan; want 3 (berhenti setelah batch tidak penuh)", len(f.nows))
+	}
+	// Satu titik waktu untuk seluruh putaran.
+	for _, at := range f.nows {
+		if !at.Equal(fixedNow) {
+			t.Errorf("now = %v; want %v", at, fixedNow)
+		}
+	}
+
+	boom := errors.New("db mati")
+	f = &fakeExpirer{results: []int{3, 2}, err: boom}
+	svc = NewService(Deps{Payments: f, Now: func() time.Time { return fixedNow }}, Config{})
+	if n, err := svc.ExpireDue(context.Background(), 3); n != 5 || !errors.Is(err, boom) {
+		t.Fatalf("n=%d err=%v; want 5 + error (hasil sebelum error tetap dihitung)", n, err)
+	}
+	if _, err := svc.ExpireDue(context.Background(), 0); err == nil {
+		t.Error("batch 0: err = nil")
+	}
+}

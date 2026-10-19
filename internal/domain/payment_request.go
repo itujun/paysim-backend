@@ -160,4 +160,9 @@ type PaymentRequestRepository interface {
 	// GetByID membaca invoice (halaman checkout menampilkannya ke user mana pun yang memegang
 	// tautannya, seperti invoice provider lain). ErrNotFound bila tidak ada.
 	GetByID(ctx context.Context, id uuid.UUID) (PaymentRequest, error)
+	// ExpireDue menandai paling banyak limit invoice pending yang batasnya sudah lewat (expires_at
+	// <= now, aturan sama dengan PaymentRequest.Expire) menjadi expired, yang paling lama lewat
+	// lebih dulu. Invoice yang sedang dikunci tx lain (checkout) DILEWATI, bukan ditunggu —
+	// checkout memutuskan sendiri lewat IsExpired. Mengembalikan jumlah baris yang diubah.
+	ExpireDue(ctx context.Context, now time.Time, limit int) (int, error)
 }

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/gin-gonic/gin"
@@ -23,6 +24,7 @@ import (
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
 	"github.com/itujun/paysim-backend/internal/usecase/payment"
 	"github.com/itujun/paysim-backend/internal/usecase/wallet"
+	"github.com/itujun/paysim-backend/internal/worker"
 	"github.com/itujun/paysim-backend/pkg/accesstoken"
 	"github.com/itujun/paysim-backend/pkg/logger"
 	"github.com/itujun/paysim-backend/pkg/password"
@@ -142,6 +144,17 @@ func run() error {
 			SimulatedTopup: domain.RateLimit(cfg.RateLimit.SimulatedTopup),
 			PaymentCreate:  domain.RateLimit(cfg.RateLimit.PaymentCreate),
 		},
+	})
+
+	// Worker latar belakang terikat ctx utama. Saat keluar (shutdown maupun error server): batalkan
+	// ctx lalu tunggu putaran yang sedang berjalan selesai — SEBELUM pool DB ditutup (defer LIFO).
+	var workers sync.WaitGroup
+	defer func() {
+		stop()
+		workers.Wait()
+	}()
+	workers.Go(func() {
+		worker.Run(ctx, log, worker.PaymentExpiry(paymentSvc, log, cfg.Worker.PaymentExpiryInterval, cfg.Worker.PaymentExpiryBatch))
 	})
 
 	srv := &http.Server{

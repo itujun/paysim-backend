@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -82,4 +84,38 @@ func (r PaymentRequestRepository) GetByID(ctx context.Context, id uuid.UUID) (do
 		return domain.PaymentRequest{}, fmt.Errorf("memory: payment request %s: %w", id, domain.ErrNotFound)
 	}
 	return p, nil
+}
+
+// ExpireDue memakai domain.PaymentRequest.Expire (satu sumber aturan). Tidak ada lock baris di
+// memory: tx yang sedang berjalan memegang mutex global, jadi ExpireDue menunggunya.
+func (r PaymentRequestRepository) ExpireDue(ctx context.Context, now time.Time, limit int) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if limit <= 0 {
+		return 0, fmt.Errorf("memory: expire due: limit %d di luar rentang", limit)
+	}
+	r.l.mu.Lock()
+	defer r.l.mu.Unlock()
+	due := slices.SortedFunc(maps.Values(r.l.payments), func(a, b domain.PaymentRequest) int {
+		return a.ExpiresAt.Compare(b.ExpiresAt)
+	})
+	n := 0
+	for _, p := range due {
+		if n == limit {
+			break
+		}
+		if p.Expire(now) {
+			r.l.payments[p.ID] = p
+			n++
+		}
+	}
+	return n, nil
+}
+
+// Put: helper test — menimpa invoice (setara UPDATE manual), mis. menandai paid sebelum checkout ada.
+func (r PaymentRequestRepository) Put(p domain.PaymentRequest) {
+	r.l.mu.Lock()
+	defer r.l.mu.Unlock()
+	r.l.payments[p.ID] = p
 }

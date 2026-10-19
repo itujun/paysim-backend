@@ -116,7 +116,7 @@ Poin penting: API merespons ke user **segera setelah pembayaran tercatat**, tanp
 
 - **Webhook delivery pool** — N goroutine (mis. 5–10) membaca dari buffered channel; tiap job = satu percobaan POST ke `callback_url` merchant dengan payload bertanda tangan HMAC. Sukses → `webhook_logs.status = 'delivered'`. Gagal → `status = 'retrying'` + `next_retry_at` dihitung pakai exponential backoff.
 - **Retry scanner** — goroutine terpisah, jalan tiap mis. 30 detik, cari baris `webhook_logs` dengan `status = 'retrying'` dan `next_retry_at <= now()`, kirim ulang ke channel yang sama. Berhenti setelah percobaan maksimal tercapai → `status = 'failed'` (tetap terlihat di admin panel, US5.2).
-- **Invoice-expiry scanner** — goroutine ticker serupa, tandai `payment_requests` yang `status = 'pending'` dan lewat `expires_at` jadi `status = 'expired'`.
+- **Invoice-expiry scanner** — goroutine ticker serupa, tandai `payment_requests` yang `status = 'pending'` dan lewat `expires_at` jadi `status = 'expired'`. ✅ T2.3: `worker.Run` + job `PaymentExpiry` (default tiap 1 menit, batch 500), `FOR NO KEY UPDATE SKIP LOCKED` sehingga invoice yang sedang dikunci checkout dilewati, bukan ditunggu. Checkout tetap memeriksa `expires_at` sendiri (scanner bisa terlambat).
 - Semua goroutine ini didaftarkan ke `context` yang sama dengan HTTP server, supaya `graceful shutdown` (NFR di PRD) menunggu job yang sedang berjalan selesai dulu sebelum proses benar-benar berhenti.
 
 ## 6. Struktur Folder Frontend

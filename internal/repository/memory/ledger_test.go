@@ -3,6 +3,7 @@ package memory_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -73,6 +74,13 @@ func TestLedger_PaymentContract(t *testing.T) {
 		return repotest.PaymentFixture{
 			Users: users, Merchants: l.Merchants(), Payments: l.PaymentRequests(),
 			SetOwnerActive: func(_ *testing.T, userID uuid.UUID, active bool) { l.SetOwnerActive(userID, active) },
+			SetPaid: func(t *testing.T, p domain.PaymentRequest, userID uuid.UUID, at time.Time) {
+				t.Helper()
+				if err := p.MarkPaid(userID, at); err != nil {
+					t.Fatal(err)
+				}
+				l.PaymentRequests().Put(p)
+			},
 		}
 	})
 }

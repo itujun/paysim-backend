@@ -66,6 +66,9 @@ func TestLoad_Defaults(t *testing.T) {
 		rl.SimulatedTopup != (Rate{10, time.Minute}) || rl.PaymentCreate != (Rate{60, time.Minute}) {
 		t.Errorf("default rate limit tidak sesuai: %+v proxies=%v", rl, cfg.HTTP.TrustedProxies)
 	}
+	if w := cfg.Worker; w.PaymentExpiryInterval != time.Minute || w.PaymentExpiryBatch != 500 {
+		t.Errorf("default worker tidak sesuai: %+v", w)
+	}
 	if cfg.App.PublicURL != "" {
 		t.Errorf("PUBLIC_APP_URL default = %q; want kosong", cfg.App.PublicURL)
 	}
@@ -121,6 +124,9 @@ func TestLoad_FailFast(t *testing.T) {
 		{"public url skema lain", map[string]string{"PUBLIC_APP_URL": "javascript:alert(1)"}},
 		{"public url dengan query", map[string]string{"PUBLIC_APP_URL": "https://paysim.test/?x=1"}},
 		{"public url dengan kredensial", map[string]string{"PUBLIC_APP_URL": "https://u:p@paysim.test"}},
+		{"payment expiry interval < 1s", map[string]string{"PAYMENT_EXPIRY_INTERVAL": "500ms"}},
+		{"payment expiry batch nol", map[string]string{"PAYMENT_EXPIRY_BATCH": "0"}},
+		{"payment expiry batch > 10000", map[string]string{"PAYMENT_EXPIRY_BATCH": "10001"}},
 		{"rate payment create nol", map[string]string{"RATE_LIMIT_PAYMENT_CREATE": "0/1m"}},
 		{"midtrans timeout >= request timeout", map[string]string{"MIDTRANS_TIMEOUT": "10s"}},
 		{"midtrans timeout nol", map[string]string{"MIDTRANS_TIMEOUT": "0s"}},

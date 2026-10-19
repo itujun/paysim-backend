@@ -32,6 +32,15 @@ type Config struct {
 	Features    FeatureConfig
 	Idempotency IdempotencyConfig
 	RateLimit   RateLimitConfig
+	Worker      WorkerConfig
+}
+
+// WorkerConfig: job latar belakang di proses API (internal/worker).
+type WorkerConfig struct {
+	// Scanner auto-expire invoice (T2.3). Checkout menolak invoice lewat batas walau scanner
+	// belum jalan, jadi interval hanya menentukan seberapa cepat status di daftar ikut berubah.
+	PaymentExpiryInterval time.Duration `env:"PAYMENT_EXPIRY_INTERVAL" envDefault:"1m"`
+	PaymentExpiryBatch    int           `env:"PAYMENT_EXPIRY_BATCH" envDefault:"500"` // baris per UPDATE
 }
 
 // RateLimitConfig: batas per endpoint sensitif (T4.2). Format nilai "N/durasi", mis. "10/1m".
@@ -233,6 +242,12 @@ func (c *Config) validate() error {
 	}
 	if c.RateLimit.RedisTimeout <= 0 || c.RateLimit.RedisTimeout >= c.HTTP.RequestTimeout {
 		errs = append(errs, errors.New("RATE_LIMIT_REDIS_TIMEOUT harus > 0 dan < HTTP_REQUEST_TIMEOUT"))
+	}
+	if c.Worker.PaymentExpiryInterval < time.Second {
+		errs = append(errs, errors.New("PAYMENT_EXPIRY_INTERVAL minimal 1s"))
+	}
+	if c.Worker.PaymentExpiryBatch < 1 || c.Worker.PaymentExpiryBatch > 10_000 {
+		errs = append(errs, errors.New("PAYMENT_EXPIRY_BATCH harus 1-10000"))
 	}
 	if c.App.PublicURL != "" {
 		if u, err := url.Parse(c.App.PublicURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") ||

@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"math"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -80,4 +82,15 @@ func toDomainPaymentRequest(r sqlcgen.PaymentRequest) (domain.PaymentRequest, er
 		p.Description = &r.Description.String
 	}
 	return p, nil
+}
+
+func (r PaymentRequestRepository) ExpireDue(ctx context.Context, now time.Time, limit int) (int, error) {
+	if limit <= 0 || limit > math.MaxInt32 {
+		return 0, fmt.Errorf("postgres: expire due: limit %d di luar rentang", limit)
+	}
+	n, err := r.q.ExpireDuePaymentRequests(ctx, sqlcgen.ExpireDuePaymentRequestsParams{Now: now, Batch: int32(limit)})
+	if err != nil {
+		return 0, fmt.Errorf("postgres: expire due payment requests: %w", err)
+	}
+	return int(n), nil
 }

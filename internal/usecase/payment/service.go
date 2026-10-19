@@ -116,3 +116,21 @@ func (s *Service) validateCreate(in CreateInput) (time.Duration, error) {
 	}
 	return time.Duration(*in.ExpiresIn) * time.Second, nil
 }
+
+// ExpireDue: satu putaran scanner auto-expire (T2.3). Batch diulang sampai batch terakhir tidak
+// penuh, dengan satu titik waktu untuk seluruh putaran. Mengembalikan total invoice yang ditandai
+// expired (termasuk yang sudah diproses sebelum error).
+func (s *Service) ExpireDue(ctx context.Context, batch int) (int, error) {
+	if batch <= 0 {
+		return 0, fmt.Errorf("payment: expire due: batch %d harus > 0", batch)
+	}
+	now := s.now()
+	total := 0
+	for {
+		n, err := s.payments.ExpireDue(ctx, now, batch)
+		total += n
+		if err != nil || n < batch {
+			return total, err
+		}
+	}
+}

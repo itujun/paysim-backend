@@ -36,6 +36,12 @@ MUTATIONS=(
 	# Status pemilik merchant wajib dari JOIN users (bukan konstanta): API key akun nonaktif → 403.
 	"merchant-owner-active|db/queries/merchants.sql|s/u\.is_active AS owner_active\nFROM merchants m JOIN users u ON u\.id = m\.user_id\nWHERE m\.api_key_hash/true AS owner_active\nFROM merchants m JOIN users u ON u.id = m.user_id\nWHERE m.api_key_hash/|TestPaymentRepoContract_Postgres/merchant_dibaca"
 	"merchant-by-user-owner|db/queries/merchants.sql|s/u\.is_active AS owner_active\nFROM merchants m JOIN users u ON u\.id = m\.user_id\nWHERE m\.user_id/true AS owner_active\nFROM merchants m JOIN users u ON u.id = m.user_id\nWHERE m.user_id/|TestPaymentRepoContract_Postgres/merchant_dibaca"
+	# Scanner auto-expire (T2.3): tidak menunggu baris yang dikunci checkout, batas inklusif,
+	# paling lama lewat dulu, hanya pending yang dihitung di batch.
+	"payment-expire-skip-locked|db/queries/payment_requests.sql|s/FOR NO KEY UPDATE SKIP LOCKED/FOR NO KEY UPDATE/|TestExpireDue_SkipsLockedRows_Postgres"
+	"payment-expire-boundary|db/queries/payment_requests.sql|s/expires_at <= \@now/expires_at < \@now/|TestPaymentRepoContract_Postgres/ExpireDue"
+	"payment-expire-order|db/queries/payment_requests.sql|s/\n    ORDER BY expires_at//|TestExpireDue_OrderIsExpiresAtNotPlan_Postgres"
+	"payment-expire-inner-status|db/queries/payment_requests.sql|s/WHERE status = 'pending' AND expires_at/WHERE expires_at/|TestPaymentRepoContract_Postgres/ExpireDue"
 	# EKUIVALEN: lock baris token (OF rt) di GetRefreshTokenWithOwnerForUpdate. Rotate sudah
 	# mengunci baris users (LockUserByRefreshTokenHash) sebelum query ini, dan semua jalur yang
 	# mengubah refresh_tokens (Rotate, logout, logout-all) mengambil lock users yang sama → rotasi

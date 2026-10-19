@@ -19,6 +19,32 @@ type PaymentFixture struct {
 	Payments  domain.PaymentRequestRepository
 	// SetOwnerActive mengubah users.is_active.
 	SetOwnerActive func(t *testing.T, userID uuid.UUID, active bool)
+	// SetPaid menandai invoice paid langsung (setara UPDATE manual; checkout baru ada di T2.4).
+	SetPaid func(t *testing.T, p domain.PaymentRequest, userID uuid.UUID, at time.Time)
+}
+
+// SeedPayment menyimpan invoice pending milik m yang dibuat pada createdAt dengan masa berlaku ttl.
+func (f PaymentFixture) SeedPayment(t *testing.T, m domain.Merchant, createdAt time.Time, ttl time.Duration) domain.PaymentRequest {
+	t.Helper()
+	p, err := domain.NewPaymentRequest(domain.NewPaymentRequestParams{
+		MerchantID: m.ID, Amount: 1_000, CallbackURL: m.CallbackURL, TTL: ttl,
+	}, createdAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Payments.Create(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func (f PaymentFixture) statusOf(t *testing.T, id uuid.UUID) domain.PaymentRequest {
+	t.Helper()
+	p, err := f.Payments.GetByID(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 // SeedMerchant mendaftarkan merchant baru (users + merchants atomik) dan mengembalikan API key mentahnya.
@@ -129,6 +155,59 @@ func RunPaymentRepoContract(t *testing.T, factory func(t *testing.T) PaymentFixt
 		}
 		if _, err := f.Payments.GetByID(ctx, uuid.Must(uuid.NewV7())); !errors.Is(err, domain.ErrNotFound) {
 			t.Errorf("GetByID asing: %v", err)
+		}
+	})
+
+	// Scanner global (semua merchant): `now` diambil jauh di masa lalu agar invoice subtest lain
+	// (dibuat dengan waktu nyata) tidak pernah jatuh tempo, dan subtest ini menguras invoice jatuh
+	// temponya sendiri sebelum selesai.
+	t.Run("ExpireDue: jatuh tempo saja, paling lama dulu, batas inklusif, batch", func(t *testing.T) {
+		f := factory(t)
+		m, _ := f.SeedMerchant(t)
+		now := time.Date(2001, 1, 1, 12, 0, 0, 0, time.UTC)
+		ttl := domain.MinPaymentTTL
+		// Disisipkan dari yang paling BARU lewat, agar urutan fisik ≠ urutan expires_at.
+		lewat1j := f.SeedPayment(t, m, now.Add(-time.Hour-ttl), ttl)
+		lewat2j := f.SeedPayment(t, m, now.Add(-2*time.Hour-ttl), ttl)
+		tepat := f.SeedPayment(t, m, now.Add(-ttl), ttl) // expires_at == now → kedaluwarsa
+		belum := f.SeedPayment(t, m, now.Add(-ttl+time.Microsecond), ttl)
+		lunas := f.SeedPayment(t, m, now.Add(-3*time.Hour-ttl), ttl)
+		f.SetPaid(t, lunas, m.UserID, now.Add(-3*time.Hour-ttl+time.Minute))
+
+		n, err := f.Payments.ExpireDue(ctx, now, 2)
+		if err != nil || n != 2 {
+			t.Fatalf("batch 2: n=%d err=%v; want 2", n, err)
+		}
+		for name, p := range map[string]domain.PaymentRequest{"lewat 2 jam": lewat2j, "lewat 1 jam": lewat1j} {
+			if got := f.statusOf(t, p.ID); got.Status != domain.PaymentExpired || !got.UpdatedAt.Equal(now) {
+				t.Errorf("%s: status %s updated_at %v; want expired @ now (paling lama lewat diproses dulu)", name, got.Status, got.UpdatedAt)
+			}
+		}
+		if got := f.statusOf(t, tepat.ID); got.Status != domain.PaymentPending {
+			t.Fatalf("tepat di batas ikut batch pertama (urutan expires_at salah): %s", got.Status)
+		}
+
+		if n, err := f.Payments.ExpireDue(ctx, now, 10); err != nil || n != 1 {
+			t.Fatalf("batch kedua: n=%d err=%v; want 1 (tepat di batas)", n, err)
+		}
+		if n, err := f.Payments.ExpireDue(ctx, now, 10); err != nil || n != 0 {
+			t.Fatalf("putaran ulang: n=%d err=%v; want 0 (idempoten)", n, err)
+		}
+		want := map[string]struct {
+			p    domain.PaymentRequest
+			want domain.PaymentStatus
+		}{
+			"tepat di batas": {tepat, domain.PaymentExpired},
+			"belum lewat":    {belum, domain.PaymentPending},
+			"sudah paid":     {lunas, domain.PaymentPaid},
+		}
+		for name, tc := range want {
+			if got := f.statusOf(t, tc.p.ID); got.Status != tc.want {
+				t.Errorf("%s: status %s; want %s", name, got.Status, tc.want)
+			}
+		}
+		if _, err := f.Payments.ExpireDue(ctx, now, 0); err == nil {
+			t.Error("limit 0: err = nil")
 		}
 	})
 

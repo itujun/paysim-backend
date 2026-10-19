@@ -45,6 +45,36 @@ func (q *Queries) CreatePaymentRequest(ctx context.Context, arg CreatePaymentReq
 	return err
 }
 
+const expireDuePaymentRequests = `-- name: ExpireDuePaymentRequests :execrows
+UPDATE payment_requests SET status = 'expired', updated_at = $1
+WHERE status = 'pending' AND id IN (
+    SELECT id FROM payment_requests
+    WHERE status = 'pending' AND expires_at <= $1
+    ORDER BY expires_at
+    LIMIT $2
+    FOR NO KEY UPDATE SKIP LOCKED
+)
+`
+
+type ExpireDuePaymentRequestsParams struct {
+	Now   time.Time
+	Batch int32
+}
+
+// Scanner auto-expire (T2.3). Cermin domain.PaymentRequest.Expire: pending & expires_at <= now.
+// SKIP LOCKED: invoice yang sedang dikunci checkout dilewati (tidak menahan pembayaran); bila
+// checkout ternyata gagal, putaran berikutnya yang menandainya. Lock subquery dievaluasi ulang
+// terhadap versi baris terbaru (EvalPlanQual), jadi invoice yang baru saja paid tidak ikut.
+// FOR NO KEY UPDATE: konvensi lock baris (kolom key tidak diubah). Batch + ORDER BY expires_at
+// memakai index parsial idx_payment_requests_expires_at.
+func (q *Queries) ExpireDuePaymentRequests(ctx context.Context, arg ExpireDuePaymentRequestsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, expireDuePaymentRequests, arg.Now, arg.Batch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getPaymentRequest = `-- name: GetPaymentRequest :one
 SELECT id, merchant_id, amount, description, callback_url, status, paid_by_user_id, expires_at, paid_at, created_at, updated_at FROM payment_requests WHERE id = $1
 `
