@@ -22,6 +22,20 @@ type Merchant struct {
 	UpdatedAt    time.Time
 }
 
+type PaymentRequest struct {
+	ID           uuid.UUID
+	MerchantID   uuid.UUID
+	Amount       pgtype.Numeric
+	Description  pgtype.Text
+	CallbackUrl  string
+	Status       string
+	PaidByUserID *uuid.UUID
+	ExpiresAt    time.Time
+	PaidAt       *time.Time
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
 type RefreshToken struct {
 	ID        uuid.UUID
 	UserID    uuid.UUID

@@ -41,19 +41,21 @@ const (
 	ownerMerchant
 )
 
-// transactionTypes: satu sumber aturan per tipe — arah saldo & jenis pemilik yang sah.
+// transactionTypes: satu sumber aturan per tipe — arah saldo, jenis pemilik yang sah, dan
+// apakah entri wajib menunjuk invoice (payment_request_id; chk_transactions_payment_request).
 var transactionTypes = map[TransactionType]struct {
-	dir   Direction
-	owner ownerKind
+	dir     Direction
+	owner   ownerKind
+	invoice bool
 }{
-	TransactionTopup:          {DirectionCredit, ownerWallet},
-	TransactionTopupSimulated: {DirectionCredit, ownerWallet},
-	TransactionTransferIn:     {DirectionCredit, ownerWallet},
-	TransactionTransferOut:    {DirectionDebit, ownerWallet},
-	TransactionPaymentIn:      {DirectionCredit, ownerMerchant},
-	TransactionPaymentOut:     {DirectionDebit, ownerWallet},
-	TransactionRefundIn:       {DirectionCredit, ownerWallet},
-	TransactionRefundOut:      {DirectionDebit, ownerMerchant},
+	TransactionTopup:          {DirectionCredit, ownerWallet, false},
+	TransactionTopupSimulated: {DirectionCredit, ownerWallet, false},
+	TransactionTransferIn:     {DirectionCredit, ownerWallet, false},
+	TransactionTransferOut:    {DirectionDebit, ownerWallet, false},
+	TransactionPaymentIn:      {DirectionCredit, ownerMerchant, true},
+	TransactionPaymentOut:     {DirectionDebit, ownerWallet, true},
+	TransactionRefundIn:       {DirectionCredit, ownerWallet, true},
+	TransactionRefundOut:      {DirectionDebit, ownerMerchant, true},
 }
 
 // TransactionTypes mengembalikan semua tipe yang sah, terurut.
@@ -128,6 +130,8 @@ func (t Transaction) Validate() error {
 		return fmt.Errorf("%w: harus tepat satu pemilik (wallet atau merchant)", ErrInvalidTransaction)
 	case hasMerchant != (spec.owner == ownerMerchant):
 		return fmt.Errorf("%w: tipe %q bukan untuk pemilik ini", ErrInvalidTransaction, t.Type)
+	case isSet(t.PaymentRequestID) != spec.invoice:
+		return fmt.Errorf("%w: payment_request_id wajib tepat untuk entri payment/refund", ErrInvalidTransaction)
 	case t.Amount <= 0:
 		return fmt.Errorf("%w: amount harus > 0", ErrInvalidTransaction)
 	case t.BalanceAfter < 0:

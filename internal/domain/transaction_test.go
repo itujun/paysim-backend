@@ -110,6 +110,17 @@ func TestTransaction_Validate(t *testing.T) {
 		}},
 		{"balance_after negatif", func() (Transaction, error) {
 			return NewWalletEntry(Wallet{ID: walletID, Balance: -1}, TransactionTopup, 100, EntryRef{})
+		}}, {"payment_out tanpa invoice", func() (Transaction, error) {
+			return NewWalletEntry(w, TransactionPaymentOut, 100, EntryRef{})
+		}},
+		{"refund_out tanpa invoice", func() (Transaction, error) {
+			return NewMerchantEntry(m, TransactionRefundOut, 100, EntryRef{PaymentRequestID: new(uuid.Nil)})
+		}},
+		{"topup menunjuk invoice", func() (Transaction, error) {
+			return NewWalletEntry(w, TransactionTopup, 100, EntryRef{PaymentRequestID: new(merchantID)})
+		}},
+		{"transfer menunjuk invoice", func() (Transaction, error) {
+			return NewWalletEntry(w, TransactionTransferIn, 100, EntryRef{PaymentRequestID: new(merchantID)})
 		}},
 	}
 	for _, tc := range cases {
@@ -121,5 +132,17 @@ func TestTransaction_Validate(t *testing.T) {
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("entri valid ditolak: %v", err)
+	}
+	// Semua tipe payment/refund sah bila menunjuk invoice (cermin chk_transactions_payment_request).
+	invoice := EntryRef{PaymentRequestID: new(uuid.Must(uuid.NewV7()))}
+	for _, typ := range []TransactionType{TransactionPaymentOut, TransactionRefundIn} {
+		if _, err := NewWalletEntry(w, typ, 100, invoice); err != nil {
+			t.Errorf("%s dengan invoice ditolak: %v", typ, err)
+		}
+	}
+	for _, typ := range []TransactionType{TransactionPaymentIn, TransactionRefundOut} {
+		if _, err := NewMerchantEntry(m, typ, 100, invoice); err != nil {
+			t.Errorf("%s dengan invoice ditolak: %v", typ, err)
+		}
 	}
 }

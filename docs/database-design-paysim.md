@@ -159,12 +159,17 @@ erDiagram
 | id | UUID PK | |
 | merchant_id | UUID NOT NULL FK → merchants | |
 | amount | NUMERIC(19,2) NOT NULL | CHECK (amount > 0) |
-| description | TEXT | |
-| callback_url | TEXT NOT NULL | Bisa override default merchant per-invoice |
+| description | TEXT | NULL = tanpa deskripsi; CHECK 1–255 karakter (`domain.MaxPaymentDescriptionLen`) |
+| callback_url | TEXT NOT NULL | Bisa override default merchant per-invoice; CHECK tidak kosong |
 | status | TEXT NOT NULL DEFAULT 'pending' | pending / paid / expired / refunded |
 | paid_by_user_id | UUID FK → users | NULL sampai dibayar |
 | expires_at | TIMESTAMPTZ NOT NULL | dari TTL configurable (PRD Bagian 9.3) |
 | paid_at | TIMESTAMPTZ | |
+| created_at / updated_at | TIMESTAMPTZ NOT NULL | `created_at` diisi Go (dasar `expires_at`) |
+
+*Constraint:* `chk_payment_requests_expiry` (`expires_at > created_at`); `chk_payment_requests_paid` — `paid_at` & `paid_by_user_id` terisi bersamaan, tepat untuk status `paid`/`refunded` (refund selalu penuh). TTL 5 menit–7 hari (default 24 jam) aturan domain, bukan CHECK (kebijakan bisa berubah).
+
+*Idempotensi checkout (T2.4, tiga lapis):* Idempotency-Key → baris ini dikunci `FOR NO KEY UPDATE` dan hanya `pending` (belum lewat `expires_at`) yang bisa jadi `paid`; dibayar user yang sama → respons direkonstruksi → `uq_transactions_payment_request_type` di ledger.
 
 **`transactions`** (ledger utama — audit trail semua pergerakan saldo)
 
@@ -298,10 +303,15 @@ CREATE TABLE payment_requests (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_payment_requests_merchant_id ON payment_requests(merchant_id);
-CREATE INDEX idx_payment_requests_status ON payment_requests(status);
+-- 000009 (versi final): description CHECK 1–255, callback_url <> '', chk_payment_requests_expiry,
+-- chk_payment_requests_paid; idx_payment_requests_status DIHAPUS (kardinalitas rendah, tidak ada query).
+CREATE INDEX idx_payment_requests_merchant_id ON payment_requests(merchant_id, created_at DESC);
 CREATE INDEX idx_payment_requests_expires_at
     ON payment_requests(expires_at) WHERE status = 'pending';
+-- 000009 juga menambah ke transactions (di bawah): fk_transactions_payment_request,
+--   chk_transactions_payment_request CHECK ((type IN ('payment_in','payment_out','refund_in','refund_out'))
+--     = (payment_request_id IS NOT NULL)),
+--   UNIQUE INDEX uq_transactions_payment_request_type ON (payment_request_id, type) WHERE payment_request_id IS NOT NULL
 
 CREATE TABLE transactions (
     id UUID PRIMARY KEY DEFAULT uuidv7(),
@@ -465,7 +475,7 @@ Mengikuti dependency foreign key, sesuai konvensi `golang-migrate`. Migrasi yang
 6. `000006_create_transactions` ✅ — T1.8, sebelum `payment_requests`: kolom `payment_request_id` sementara tanpa FK
 7. `000007_create_topups` ✅ — sebelum T1.13; gerbang idempotensi webhook Midtrans (sisipan, bukan bagian rencana awal)
 8. `000008_add_topups_source` ✅ — T1.16 (top-up simulasi memakai tabel `topups`; sisipan)
-9. `000009_create_payment_requests` — wajib sekaligus `ALTER TABLE transactions ADD CONSTRAINT fk_transactions_payment_request FOREIGN KEY (payment_request_id) REFERENCES payment_requests(id)`
+9. `000009_create_payment_requests` ✅ — T2.1, sekaligus `fk_transactions_payment_request`, `chk_transactions_payment_request` (entri payment/refund ⇔ menunjuk invoice), dan UNIQUE parsial `uq_transactions_payment_request_type` (maks. satu entri per invoice per tipe)
 10. `000010_create_refunds`
 11. `000011_create_webhook_logs`
 
