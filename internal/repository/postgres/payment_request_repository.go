@@ -122,3 +122,32 @@ func (r paymentTxRepo) UpdateStatus(ctx context.Context, p domain.PaymentRequest
 	}
 	return nil
 }
+
+func (r PaymentRequestRepository) ListForMerchant(ctx context.Context, merchantID uuid.UUID, f domain.MerchantPaymentFilter) ([]domain.MerchantPayment, error) {
+	if f.Limit <= 0 || f.Limit > math.MaxInt32 {
+		return nil, fmt.Errorf("postgres: list payment requests: limit %d tidak valid", f.Limit)
+	}
+	p := sqlcgen.ListMerchantPaymentRequestsParams{MerchantID: merchantID, RowLimit: int32(f.Limit)}
+	if f.After != nil {
+		p.CursorAt, p.CursorID = &f.After.CreatedAt, f.After.ID
+	}
+	rows, err := r.q.ListMerchantPaymentRequests(ctx, p)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list payment requests: %w", err)
+	}
+	out := make([]domain.MerchantPayment, len(rows))
+	for i, row := range rows {
+		pr, err := toDomainPaymentRequest(row.PaymentRequest)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = domain.MerchantPayment{PaymentRequest: pr}
+		if row.WebhookEvent != "" {
+			out[i].LastWebhook = &domain.WebhookSummary{
+				EventType: domain.WebhookEventType(row.WebhookEvent), Status: domain.WebhookStatus(row.WebhookStatus),
+				AttemptCount: int(row.WebhookAttempts),
+			}
+		}
+	}
+	return out, nil
+}

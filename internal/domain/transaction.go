@@ -157,12 +157,16 @@ type TransactionRepository interface {
 	FindByPaymentRequest(ctx context.Context, paymentRequestID uuid.UUID, typ TransactionType) (Transaction, error)
 }
 
-// TransactionCursor: posisi keyset riwayat — entri terakhir halaman sebelumnya. Halaman berikutnya
-// berisi entri yang (CreatedAt, ID)-nya lebih kecil (urutan terbaru dulu).
-type TransactionCursor struct {
+// Cursor: posisi keyset (created_at, id) — baris terakhir halaman sebelumnya. Halaman berikutnya
+// berisi baris yang (CreatedAt, ID)-nya lebih kecil (urutan terbaru dulu). Dipakai riwayat wallet
+// dan daftar invoice merchant (format opaque: usecase/keyset).
+type Cursor struct {
 	CreatedAt time.Time
 	ID        uuid.UUID
 }
+
+// TransactionCursor: nama lama Cursor untuk riwayat wallet.
+type TransactionCursor = Cursor
 
 // TransactionFilter: kriteria riwayat yang SUDAH divalidasi usecase.
 type TransactionFilter struct {

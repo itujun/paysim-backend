@@ -98,6 +98,82 @@ func (q *Queries) GetPaymentRequest(ctx context.Context, id uuid.UUID) (PaymentR
 	return i, err
 }
 
+const listMerchantPaymentRequests = `-- name: ListMerchantPaymentRequests :many
+SELECT p.id, p.merchant_id, p.amount, p.description, p.callback_url, p.status, p.paid_by_user_id, p.expires_at, p.paid_at, p.created_at, p.updated_at,
+    COALESCE(wh.event_type, '')::text AS webhook_event,
+    COALESCE(wh.status, '')::text AS webhook_status,
+    COALESCE(wh.attempt_count, 0)::int AS webhook_attempts
+FROM payment_requests p
+LEFT JOIN LATERAL (
+    SELECT w.event_type, w.status, w.attempt_count
+    FROM webhook_logs w
+    WHERE w.payment_request_id = p.id
+    ORDER BY w.created_at DESC, w.id DESC
+    LIMIT 1
+) wh ON true
+WHERE p.merchant_id = $1
+  AND ($2::timestamptz IS NULL OR (p.created_at, p.id) < ($2, $3::uuid))
+ORDER BY p.created_at DESC, p.id DESC
+LIMIT $4
+`
+
+type ListMerchantPaymentRequestsParams struct {
+	MerchantID uuid.UUID
+	CursorAt   *time.Time
+	CursorID   uuid.UUID
+	RowLimit   int32
+}
+
+type ListMerchantPaymentRequestsRow struct {
+	PaymentRequest  PaymentRequest
+	WebhookEvent    string
+	WebhookStatus   string
+	WebhookAttempts int32
+}
+
+// Dashboard merchant: invoice terbaru dulu (keyset (created_at, id), idx_payment_requests_merchant_id)
+// + event webhook terakhir per invoice (idx_webhook_logs_payment_request). COALESCE: tanpa event
+// → string kosong / 0 (sqlc tidak bisa menandai kolom LATERAL sebagai nullable).
+func (q *Queries) ListMerchantPaymentRequests(ctx context.Context, arg ListMerchantPaymentRequestsParams) ([]ListMerchantPaymentRequestsRow, error) {
+	rows, err := q.db.Query(ctx, listMerchantPaymentRequests,
+		arg.MerchantID,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMerchantPaymentRequestsRow{}
+	for rows.Next() {
+		var i ListMerchantPaymentRequestsRow
+		if err := rows.Scan(
+			&i.PaymentRequest.ID,
+			&i.PaymentRequest.MerchantID,
+			&i.PaymentRequest.Amount,
+			&i.PaymentRequest.Description,
+			&i.PaymentRequest.CallbackUrl,
+			&i.PaymentRequest.Status,
+			&i.PaymentRequest.PaidByUserID,
+			&i.PaymentRequest.ExpiresAt,
+			&i.PaymentRequest.PaidAt,
+			&i.PaymentRequest.CreatedAt,
+			&i.PaymentRequest.UpdatedAt,
+			&i.WebhookEvent,
+			&i.WebhookStatus,
+			&i.WebhookAttempts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockPaymentRequestByID = `-- name: LockPaymentRequestByID :one
 SELECT id, merchant_id, amount, description, callback_url, status, paid_by_user_id, expires_at, paid_at, created_at, updated_at FROM payment_requests WHERE id = $1 FOR NO KEY UPDATE
 `

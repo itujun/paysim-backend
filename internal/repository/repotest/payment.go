@@ -252,6 +252,49 @@ func RunPaymentRepoContract(t *testing.T, factory func(t *testing.T) PaymentFixt
 		}
 	})
 
+	t.Run("ListForMerchant: terbaru dulu, keyset cursor, hanya milik merchant, seri created_at dipecah id", func(t *testing.T) {
+		f := factory(t)
+		m, _ := f.SeedMerchant(t)
+		other, _ := f.SeedMerchant(t)
+		base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		for i := range 5 {
+			// Dua invoice terakhir berbagi created_at: urutan jatuh ke id (desc).
+			at := base.Add(time.Duration(min(i, 3)) * time.Minute)
+			f.SeedPayment(t, m, at, time.Hour)
+		}
+		f.SeedPayment(t, other, base.Add(time.Hour), time.Hour)
+
+		var got []domain.MerchantPayment
+		var after *domain.Cursor
+		for range 4 {
+			page, err := f.Payments.ListForMerchant(ctx, m.ID, domain.MerchantPaymentFilter{After: after, Limit: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, page...)
+			if len(page) < 2 {
+				break
+			}
+			last := page[len(page)-1]
+			after = &domain.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
+		}
+		if len(got) != 5 {
+			t.Fatalf("%d invoice; want 5 (tanpa duplikat/terlewat, tanpa milik merchant lain)", len(got))
+		}
+		for i := 1; i < len(got); i++ {
+			a, b := got[i-1], got[i]
+			if c := a.CreatedAt.Compare(b.CreatedAt); c < 0 || (c == 0 && bytes.Compare(a.ID[:], b.ID[:]) < 0) {
+				t.Fatalf("urutan salah di #%d: %v/%s lalu %v/%s", i, a.CreatedAt, a.ID, b.CreatedAt, b.ID)
+			}
+			if got[i].LastWebhook != nil {
+				t.Errorf("invoice belum dibayar punya webhook: %+v", got[i].LastWebhook)
+			}
+		}
+		if _, err := f.Payments.ListForMerchant(ctx, m.ID, domain.MerchantPaymentFilter{Limit: 0}); err == nil {
+			t.Error("limit 0 diterima")
+		}
+	})
+
 	t.Run("ctx batal", func(t *testing.T) {
 		f := factory(t)
 		m, _ := f.SeedMerchant(t)

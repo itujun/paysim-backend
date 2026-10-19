@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -21,6 +22,8 @@ type PaymentService interface {
 	Create(ctx context.Context, in payment.CreateInput) (domain.PaymentRequest, error)
 	GetCheckout(ctx context.Context, userID, paymentID uuid.UUID) (payment.CheckoutView, error)
 	Checkout(ctx context.Context, in payment.CheckoutInput) (payment.CheckoutResult, error)
+	MerchantProfile(ctx context.Context, merchantUserID uuid.UUID) (domain.Merchant, error)
+	ListForMerchant(ctx context.Context, in payment.ListInput) (payment.ListResult, error)
 }
 
 type PaymentHandler struct {
@@ -207,4 +210,99 @@ func writePaymentError(c *gin.Context, err error) {
 		_ = c.Error(err)
 		response.InternalError(c)
 	}
+}
+
+type merchantProfileResponse struct {
+	MerchantID   uuid.UUID    `json:"merchant_id"`
+	BusinessName string       `json:"business_name"`
+	CallbackURL  string       `json:"callback_url"` // target webhook default
+	Balance      domain.Money `json:"balance"`
+	Currency     string       `json:"currency"`
+	// WebhookSecretConfigured: false = merchant lama tanpa secret → webhook gagal sampai rotate.
+	WebhookSecretConfigured bool      `json:"webhook_secret_configured"`
+	UpdatedAt               time.Time `json:"updated_at"`
+}
+
+// MerchantProfile godoc: GET /api/merchant/profile — profil & saldo merchant (dashboard, JWT).
+func (h *PaymentHandler) MerchantProfile(c *gin.Context) {
+	p, ok := middleware.PrincipalFrom(c)
+	if !ok {
+		_ = c.Error(errors.New("PaymentHandler.MerchantProfile dipasang tanpa middleware.Auth"))
+		response.InternalError(c)
+		return
+	}
+	m, err := h.svc.MerchantProfile(c.Request.Context(), p.UserID)
+	if err != nil {
+		writePaymentError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	response.Data(c, http.StatusOK, merchantProfileResponse{
+		MerchantID: m.ID, BusinessName: m.BusinessName, CallbackURL: m.CallbackURL, Balance: m.Balance,
+		Currency: currencyIDR, WebhookSecretConfigured: m.WebhookSecretEnc != nil, UpdatedAt: m.UpdatedAt.UTC(),
+	})
+}
+
+type webhookSummaryResponse struct {
+	EventType    domain.WebhookEventType `json:"event_type"`
+	Status       domain.WebhookStatus    `json:"status"`
+	AttemptCount int                     `json:"attempt_count"`
+}
+
+type merchantPaymentResponse struct {
+	PaymentID   uuid.UUID               `json:"payment_id"`
+	Amount      domain.Money            `json:"amount"`
+	Currency    string                  `json:"currency"`
+	Description *string                 `json:"description"`
+	Status      domain.PaymentStatus    `json:"status"` // efektif
+	CreatedAt   time.Time               `json:"created_at"`
+	ExpiresAt   time.Time               `json:"expires_at"`
+	PaidAt      *time.Time              `json:"paid_at"`
+	CheckoutURL *string                 `json:"checkout_url"`
+	Webhook     *webhookSummaryResponse `json:"webhook"` // event terakhir; null = belum ada
+}
+
+// ListMerchantPayments godoc: GET /api/merchant/payments?limit=&cursor= — invoice milik merchant,
+// terbaru dulu (keyset). `{ data: [...], meta: { next_cursor } }`.
+func (h *PaymentHandler) ListMerchantPayments(c *gin.Context) {
+	p, ok := middleware.PrincipalFrom(c)
+	if !ok {
+		_ = c.Error(errors.New("PaymentHandler.ListMerchantPayments dipasang tanpa middleware.Auth"))
+		response.InternalError(c)
+		return
+	}
+	in := payment.ListInput{MerchantUserID: p.UserID, Cursor: c.Query("cursor")}
+	if v, ok := c.GetQuery("limit"); ok {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			response.Error(c, http.StatusBadRequest, response.CodeValidation, "limit: harus bilangan bulat")
+			return
+		}
+		in.Limit = &n
+	}
+	res, err := h.svc.ListForMerchant(c.Request.Context(), in)
+	if err != nil {
+		writePaymentError(c, err)
+		return
+	}
+	items := make([]merchantPaymentResponse, len(res.Items)) // [] bukan null saat kosong
+	for i, it := range res.Items {
+		r := h.toResponse(it.PaymentRequest)
+		items[i] = merchantPaymentResponse{
+			PaymentID: it.ID, Amount: it.Amount, Currency: currencyIDR, Description: it.Description, Status: it.Status,
+			CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, CheckoutURL: r.CheckoutURL,
+		}
+		if it.PaidAt != nil {
+			items[i].PaidAt = new(it.PaidAt.UTC())
+		}
+		if w := it.LastWebhook; w != nil {
+			items[i].Webhook = &webhookSummaryResponse{EventType: w.EventType, Status: w.Status, AttemptCount: w.AttemptCount}
+		}
+	}
+	var meta cursorMeta
+	if res.NextCursor != "" {
+		meta.NextCursor = &res.NextCursor
+	}
+	c.Header("Cache-Control", "no-store")
+	response.List(c, http.StatusOK, items, meta)
 }

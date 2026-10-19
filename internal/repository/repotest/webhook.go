@@ -40,6 +40,28 @@ func (f WebhookFixture) Enqueue(t *testing.T, m domain.Merchant, at time.Time) d
 	return w
 }
 
+// EnqueueFor: event untuk invoice p (ringkasan webhook di daftar invoice merchant).
+func (f WebhookFixture) EnqueueFor(t *testing.T, m domain.Merchant, p domain.PaymentRequest, typ domain.WebhookEventType, at time.Time) domain.WebhookLog {
+	t.Helper()
+	w, err := domain.NewWebhookLog(m.ID, new(p.ID), typ, m.CallbackURL, map[string]string{}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = f.Tx.WithinTx(context.Background(), func(ctx context.Context, r domain.Repos) error {
+		if _, err := r.Payments.LockByID(ctx, p.ID); err != nil {
+			return err
+		}
+		if _, err := r.Merchants.LockByID(ctx, m.ID); err != nil {
+			return err
+		}
+		return r.Webhooks.Enqueue(ctx, w)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
 // RunWebhookRepoContract. ClaimDue bersifat global (semua merchant) — setiap subtest memakai
 // epoch waktu sendiri jauh di masa lalu dan menguras event jatuh temponya sebelum selesai.
 func RunWebhookRepoContract(t *testing.T, factory func(t *testing.T) WebhookFixture) {
@@ -129,6 +151,34 @@ func RunWebhookRepoContract(t *testing.T, factory func(t *testing.T) WebhookFixt
 		if len(got) != 1 || got[0].Log.Status != domain.WebhookRetrying || got[0].Log.AttemptCount != 2 ||
 			got[0].Log.ResponseStatusCode == nil || *got[0].Log.ResponseStatusCode != 500 {
 			t.Fatalf("retry = %+v", got)
+		}
+		drain(t, f, epoch.Add(48*time.Hour))
+	})
+
+	t.Run("daftar invoice merchant membawa event terakhir & status kirimnya", func(t *testing.T) {
+		f := factory(t)
+		m, _ := f.Payment.SeedMerchant(t)
+		epoch := time.Date(2006, 1, 1, 0, 0, 0, 0, time.UTC)
+		p := f.Payment.SeedPayment(t, m, epoch, time.Hour)
+		f.EnqueueFor(t, m, p, domain.WebhookPaymentSucceeded, epoch)
+		f.EnqueueFor(t, m, p, domain.WebhookRefundFailed, epoch.Add(time.Minute)) // terbaru
+		claimed, _ := f.Delivery.ClaimDue(ctx, epoch.Add(2*time.Minute), lease, 10)
+		for _, c := range claimed {
+			if c.Log.EventType != domain.WebhookRefundFailed {
+				continue
+			}
+			w := c.Log
+			w.Record(domain.WebhookAttempt{StatusCode: 500}, domain.RetryPolicy{MaxAttempts: 5, Base: time.Hour}, epoch.Add(2*time.Minute), nil)
+			if err := f.Delivery.SaveResult(ctx, w); err != nil {
+				t.Fatal(err)
+			}
+		}
+		list, err := f.Payment.Payments.ListForMerchant(ctx, m.ID, domain.MerchantPaymentFilter{Limit: 10})
+		if err != nil || len(list) != 1 || list[0].LastWebhook == nil {
+			t.Fatalf("list = %+v err %v", list, err)
+		}
+		if s := *list[0].LastWebhook; s.EventType != domain.WebhookRefundFailed || s.Status != domain.WebhookRetrying || s.AttemptCount != 1 {
+			t.Errorf("ringkasan = %+v; want refund.failed retrying 1 percobaan", s)
 		}
 		drain(t, f, epoch.Add(48*time.Hour))
 	})

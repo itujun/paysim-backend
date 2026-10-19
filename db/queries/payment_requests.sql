@@ -34,3 +34,24 @@ SELECT * FROM payment_requests WHERE id = $1 FOR NO KEY UPDATE;
 UPDATE payment_requests
 SET status = $2, paid_by_user_id = $3, paid_at = $4, updated_at = $5
 WHERE id = $1;
+
+-- Dashboard merchant: invoice terbaru dulu (keyset (created_at, id), idx_payment_requests_merchant_id)
+-- + event webhook terakhir per invoice (idx_webhook_logs_payment_request). COALESCE: tanpa event
+-- → string kosong / 0 (sqlc tidak bisa menandai kolom LATERAL sebagai nullable).
+-- name: ListMerchantPaymentRequests :many
+SELECT sqlc.embed(p),
+    COALESCE(wh.event_type, '')::text AS webhook_event,
+    COALESCE(wh.status, '')::text AS webhook_status,
+    COALESCE(wh.attempt_count, 0)::int AS webhook_attempts
+FROM payment_requests p
+LEFT JOIN LATERAL (
+    SELECT w.event_type, w.status, w.attempt_count
+    FROM webhook_logs w
+    WHERE w.payment_request_id = p.id
+    ORDER BY w.created_at DESC, w.id DESC
+    LIMIT 1
+) wh ON true
+WHERE p.merchant_id = @merchant_id
+  AND (sqlc.narg(cursor_at)::timestamptz IS NULL OR (p.created_at, p.id) < (sqlc.narg(cursor_at), @cursor_id::uuid))
+ORDER BY p.created_at DESC, p.id DESC
+LIMIT @row_limit;

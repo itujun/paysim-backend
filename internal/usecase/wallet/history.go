@@ -1,16 +1,14 @@
 package wallet
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"slices"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/itujun/paysim-backend/internal/domain"
+	"github.com/itujun/paysim-backend/internal/usecase/keyset"
 )
 
 // Batas ukuran halaman riwayat. Maksimum membatasi biaya satu request (baris + JOIN pasangan).
@@ -54,13 +52,10 @@ func (s *Service) ListTransactions(ctx context.Context, in HistoryInput) (Histor
 	if err != nil {
 		return HistoryResult{}, err
 	}
-	res := HistoryResult{Items: items}
-	if len(items) > limit {
-		res.Items = items[:limit]
-		last := res.Items[limit-1]
-		res.NextCursor = encodeCursor(domain.TransactionCursor{CreatedAt: last.CreatedAt, ID: last.ID})
-	}
-	return res, nil
+	page, next := keyset.Page(items, limit, func(t domain.WalletTransaction) domain.Cursor {
+		return domain.Cursor{CreatedAt: t.CreatedAt, ID: t.ID}
+	})
+	return HistoryResult{Items: page, NextCursor: next}, nil
 }
 
 // historyFilter memvalidasi input → filter repository. Error pertama yang ditemukan dikembalikan.
@@ -86,37 +81,11 @@ func historyFilter(in HistoryInput) (domain.TransactionFilter, error) {
 		return f, domain.Invalid("from", "harus sebelum to")
 	}
 	if in.Cursor != "" {
-		c, err := decodeCursor(in.Cursor)
+		c, err := keyset.Decode(in.Cursor)
 		if err != nil {
 			return f, err
 		}
 		f.After = &c
 	}
 	return f, nil
-}
-
-// cursorPayload: isi cursor sebelum base64url. Opaque bagi klien — bentuknya boleh berubah.
-type cursorPayload struct {
-	At time.Time `json:"at"`
-	ID uuid.UUID `json:"id"`
-}
-
-func encodeCursor(c domain.TransactionCursor) string {
-	b, _ := json.Marshal(cursorPayload{At: c.CreatedAt.UTC(), ID: c.ID}) // tipe tetap, tidak bisa gagal
-	return base64.RawURLEncoding.EncodeToString(b)
-}
-
-func decodeCursor(s string) (domain.TransactionCursor, error) {
-	invalid := domain.Invalid("cursor", "tidak valid")
-	raw, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return domain.TransactionCursor{}, invalid
-	}
-	var p cursorPayload
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil || dec.More() || p.At.IsZero() || p.ID == uuid.Nil {
-		return domain.TransactionCursor{}, invalid
-	}
-	return domain.TransactionCursor{CreatedAt: p.At, ID: p.ID}, nil
 }

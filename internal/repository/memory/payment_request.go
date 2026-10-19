@@ -119,3 +119,45 @@ func (r PaymentRequestRepository) Put(p domain.PaymentRequest) {
 	defer r.l.mu.Unlock()
 	r.l.payments[p.ID] = p
 }
+
+func (r PaymentRequestRepository) ListForMerchant(ctx context.Context, merchantID uuid.UUID, f domain.MerchantPaymentFilter) ([]domain.MerchantPayment, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if f.Limit <= 0 {
+		return nil, fmt.Errorf("memory: list payment requests: limit %d tidak valid", f.Limit)
+	}
+	r.l.mu.Lock()
+	defer r.l.mu.Unlock()
+	newestFirst := func(at1 time.Time, id1 uuid.UUID, at2 time.Time, id2 uuid.UUID) int {
+		return -compareKey(at1, id1, at2, id2)
+	}
+	var rows []domain.PaymentRequest
+	for _, p := range r.l.payments {
+		if p.MerchantID != merchantID {
+			continue
+		}
+		// Keyset: hanya baris yang (created_at, id)-nya lebih kecil dari cursor.
+		if f.After != nil && compareKey(p.CreatedAt, p.ID, f.After.CreatedAt, f.After.ID) >= 0 {
+			continue
+		}
+		rows = append(rows, p)
+	}
+	slices.SortFunc(rows, func(a, b domain.PaymentRequest) int { return newestFirst(a.CreatedAt, a.ID, b.CreatedAt, b.ID) })
+	out := make([]domain.MerchantPayment, 0, min(f.Limit, len(rows)))
+	for _, p := range rows[:min(f.Limit, len(rows))] {
+		item := domain.MerchantPayment{PaymentRequest: p}
+		var last *domain.WebhookLog
+		for _, w := range r.l.webhooks {
+			if w.PaymentRequestID != nil && *w.PaymentRequestID == p.ID &&
+				(last == nil || newestFirst(w.CreatedAt, w.ID, last.CreatedAt, last.ID) < 0) {
+				last = &w
+			}
+		}
+		if last != nil {
+			item.LastWebhook = &domain.WebhookSummary{EventType: last.EventType, Status: last.Status, AttemptCount: last.AttemptCount}
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}

@@ -195,6 +195,8 @@ func NewRouter(d RouterDeps) *gin.Engine {
 	// Dashboard merchant (JWT): API key tidak boleh ada di browser.
 	merchantGroup := authed.Group("/merchant", middleware.RequireRole(domain.RoleMerchant))
 	{
+		merchantGroup.GET("/profile", d.Payment.MerchantProfile)
+		merchantGroup.GET("/payments", d.Payment.ListMerchantPayments)
 		merchantGroup.POST("/payments", createPayment...)
 		merchantGroup.POST("/payments/:id/refund", createRefund...)
 		merchantGroup.POST("/webhook-secret/rotate", byUser(rlWebhookSecret, d.RateLimits.WebhookSecret),

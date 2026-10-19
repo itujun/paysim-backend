@@ -245,11 +245,3 @@ func TestListTransactions_MissingWalletIsInternal(t *testing.T) {
 		t.Fatalf("err = %v; want ErrWalletMissing", err)
 	}
 }
-
-func TestCursor_RoundTrip(t *testing.T) {
-	want := domain.TransactionCursor{CreatedAt: time.Date(2026, 10, 1, 7, 0, 0, 123456000, time.FixedZone("WIB", 7*3600)), ID: uuid.Must(uuid.NewV7())}
-	got, err := decodeCursor(encodeCursor(want))
-	if err != nil || !got.CreatedAt.Equal(want.CreatedAt) || got.ID != want.ID {
-		t.Fatalf("round trip = %+v, %v; want %+v", got, err, want)
-	}
-}

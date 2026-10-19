@@ -52,6 +52,11 @@ MUTATIONS=(
 	"refund-backstop-ref|db/queries/refunds.sql|s/WHERE reference_id = \\\$1;/WHERE reference_id = \\\$1 OR true;/|TestRefundSuite_Postgres"
 	# Lock invoice di refund: 20 refund serentak satu invoice → satu sukses (bukan 500 dari UNIQUE).
 	"payment-lock-refund|db/queries/payment_requests.sql|s/WHERE id = \\\$1 FOR NO KEY UPDATE;/WHERE id = \\\$1;/|TestRefundSuite_Postgres/20_refund"
+	# Daftar invoice merchant (T3.7): keyset eksklusif, pemecah seri id, filter pemilik, event terbaru.
+	"merchant-list-cursor-inklusif|db/queries/payment_requests.sql|s/\(p\.created_at, p\.id\) < \(/(p.created_at, p.id) <= (/|TestPaymentRepoContract_Postgres/ListForMerchant"
+	"merchant-list-tanpa-pemecah|db/queries/payment_requests.sql|s/ORDER BY p\.created_at DESC, p\.id DESC/ORDER BY p.created_at DESC/|TestPaymentRepoContract_Postgres/ListForMerchant"
+	"merchant-list-tanpa-pemilik|db/queries/payment_requests.sql|s/WHERE p\.merchant_id = \@merchant_id\n  AND/WHERE (p.merchant_id = \@merchant_id OR true)\n  AND/|TestPaymentRepoContract_Postgres/ListForMerchant"
+	"merchant-list-event-terlama|db/queries/payment_requests.sql|s/ORDER BY w\.created_at DESC, w\.id DESC/ORDER BY w.created_at, w.id/|TestWebhookRepoContract_Postgres/daftar"
 	"webhook-claim-skip-locked|db/queries/webhook_logs.sql|s/FOR NO KEY UPDATE SKIP LOCKED/FOR NO KEY UPDATE/|TestClaimDue_SkipsLockedRows_Postgres"
 	"webhook-claim-lease|db/queries/webhook_logs.sql|s/next_retry_at = \@lease_until::timestamptz/next_retry_at = LEAST(\@lease_until::timestamptz, \@now::timestamptz)/|TestWebhookRepoContract_Postgres/klaim"
 	"webhook-claim-attempt|db/queries/webhook_logs.sql|s/attempt_count = w\.attempt_count \+ 1/attempt_count = w.attempt_count/|TestWebhookRepoContract_Postgres"

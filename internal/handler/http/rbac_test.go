@@ -90,6 +90,8 @@ var routePolicy = map[string]access{
 	// Satu usecase, dua pintu: Payment API (API key) & dashboard merchant (JWT), satu jatah.
 	"POST /api/payments":          merchantKey.limited(rlPaymentCreate),
 	"POST /api/merchant/payments": merchantOnly.limited(rlPaymentCreate),
+	"GET /api/merchant/profile":   merchantOnly.exemptLimit("baca, per token"),
+	"GET /api/merchant/payments":  merchantOnly.exemptLimit("baca, keyset pagination"),
 	// Checkout invoice oleh user (path /payments sama dengan Payment API, autentikasi JWT).
 	"GET /api/payments/:id":                    userOnly.exemptLimit("baca, halaman checkout"),
 	"POST /api/payments/:id/pay":               userOnly.limited(rlCheckout),

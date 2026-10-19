@@ -169,6 +169,28 @@ type PaymentRequestRepository interface {
 	// lebih dulu. Invoice yang sedang dikunci tx lain (checkout) DILEWATI, bukan ditunggu —
 	// checkout memutuskan sendiri lewat IsExpired. Mengembalikan jumlah baris yang diubah.
 	ExpireDue(ctx context.Context, now time.Time, limit int) (int, error)
+	// ListForMerchant: invoice milik merchant, terbaru dulu (keyset created_at, id), beserta
+	// ringkasan webhook terakhirnya. Mengambil paling banyak f.Limit baris.
+	ListForMerchant(ctx context.Context, merchantID uuid.UUID, f MerchantPaymentFilter) ([]MerchantPayment, error)
+}
+
+// MerchantPaymentFilter: kriteria daftar invoice yang SUDAH divalidasi usecase.
+type MerchantPaymentFilter struct {
+	After *Cursor // nil = halaman pertama
+	Limit int     // > 0
+}
+
+// MerchantPayment: invoice + status pengiriman webhook terakhirnya (dashboard merchant).
+type MerchantPayment struct {
+	PaymentRequest
+	LastWebhook *WebhookSummary // nil = belum ada event (invoice belum dibayar)
+}
+
+// WebhookSummary: ringkasan event webhook terbaru sebuah invoice.
+type WebhookSummary struct {
+	EventType    WebhookEventType
+	Status       WebhookStatus
+	AttemptCount int
 }
 
 // PaymentRequestTxRepository hanya tersedia lewat Repos di dalam TxManager.WithinTx: baris
