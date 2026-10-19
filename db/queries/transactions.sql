@@ -38,3 +38,8 @@ WHERE t.wallet_id = @wallet_id
   AND (sqlc.narg(cursor_at)::timestamptz IS NULL OR (t.created_at, t.id) < (sqlc.narg(cursor_at), @cursor_id::uuid))
 ORDER BY t.created_at DESC, t.id DESC
 LIMIT @row_limit;
+
+-- Rekonstruksi checkout/refund yang sudah ter-COMMIT (invoice sudah dikunci pemanggil). Paling
+-- banyak satu baris: UNIQUE parsial uq_transactions_payment_request_type (sekaligus index-nya).
+-- name: GetTransactionByPaymentRequest :one
+SELECT * FROM transactions WHERE payment_request_id = $1 AND type = $2;

@@ -399,6 +399,18 @@ COMMIT;
 
 Constraint `balance >= 0` di level database (Bagian 4) adalah lapisan pertahanan kedua — kalaupun ada bug di application code, database akan menolak update yang membuat saldo negatif.
 
+**Urutan lock kanonik antar tabel (T2.4).** Selain urutan antar wallet, setiap jalur yang mengunci lebih dari satu jenis baris memakai urutan tabel yang sama:
+
+| Jalur | Urutan lock |
+|---|---|
+| Checkout invoice (T2.4), refund (T2.11) | `payment_requests` → `wallets` → `merchants` |
+| Webhook top-up | `topups` → `wallets` |
+| Refresh token / logout | `users` → `refresh_tokens` |
+
+Semua lock baris memakai `FOR NO KEY UPDATE` (tidak bentrok dengan `FOR KEY SHARE` milik INSERT anak ber-FK). Memory repository menolak urutan jalur invoice yang terbalik (`errLockOrder`) dan INSERT entri ledger merchant/ber-invoice sebelum induknya dikunci (`errParentNotLocked`) — mutex global memory tidak pernah deadlock, jadi hanya guard ini yang menangkap pola yang di Postgres berpotensi deadlock.
+
+**Idempotensi checkout tiga lapis:** (1) Idempotency-Key (fingerprint = path param + body); (2) baris invoice dikunci pertama — hanya `pending` yang belum lewat `expires_at` bisa jadi `paid`, dan invoice yang sudah dibayar user yang sama dijawab dengan hasil yang sama dari ledger walau key berbeda; (3) UNIQUE parsial `(payment_request_id, type)`. Terbukti di Postgres: tanpa lock invoice, 20 pembayar serentak tetap hanya satu yang tercatat — sisanya ditolak lapis 3 (`23505`).
+
 ## 6. Desain Redis — Idempotency-Key
 
 *Direvisi sebelum T2.5 (desain awal `idempotency:{endpoint}:{key}` tanpa pemilik dan tanpa hash payload — user lain dengan key sama bisa membaca response orang lain, dan payload berbeda dengan key sama diam-diam dibalas response lama).*

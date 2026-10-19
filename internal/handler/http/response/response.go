@@ -52,6 +52,12 @@ const (
 	// Webhook gateway.
 	CodeInvalidSignature = "INVALID_SIGNATURE"
 	CodeTopupNotFound    = "TOPUP_NOT_FOUND"
+
+	// Payment request / checkout.
+	CodePaymentNotFound    = "PAYMENT_NOT_FOUND"
+	CodePaymentAlreadyPaid = "PAYMENT_ALREADY_PAID" // 409: konflik state invoice
+	CodePaymentExpired     = "PAYMENT_EXPIRED"      // 422: aturan bisnis (lewat batas bayar)
+	CodeMerchantInactive   = "MERCHANT_INACTIVE"
 )
 
 // StatusClientClosedRequest (499, konvensi nginx): client memutus koneksi sebelum

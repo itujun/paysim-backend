@@ -97,3 +97,58 @@ func (q *Queries) GetPaymentRequest(ctx context.Context, id uuid.UUID) (PaymentR
 	)
 	return i, err
 }
+
+const lockPaymentRequestByID = `-- name: LockPaymentRequestByID :one
+SELECT id, merchant_id, amount, description, callback_url, status, paid_by_user_id, expires_at, paid_at, created_at, updated_at FROM payment_requests WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// Gerbang idempotensi alami checkout/refund: invoice dikunci PERTAMA, lalu wallet, lalu merchant
+// (urutan kanonik jalur invoice). FOR NO KEY UPDATE: tidak bentrok dengan FOR KEY SHARE milik
+// INSERT transactions yang merujuk invoice ini (FK payment_request_id) — konvensi lock baris.
+func (q *Queries) LockPaymentRequestByID(ctx context.Context, id uuid.UUID) (PaymentRequest, error) {
+	row := q.db.QueryRow(ctx, lockPaymentRequestByID, id)
+	var i PaymentRequest
+	err := row.Scan(
+		&i.ID,
+		&i.MerchantID,
+		&i.Amount,
+		&i.Description,
+		&i.CallbackUrl,
+		&i.Status,
+		&i.PaidByUserID,
+		&i.ExpiresAt,
+		&i.PaidAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updatePaymentRequestStatus = `-- name: UpdatePaymentRequestStatus :execrows
+UPDATE payment_requests
+SET status = $2, paid_by_user_id = $3, paid_at = $4, updated_at = $5
+WHERE id = $1
+`
+
+type UpdatePaymentRequestStatusParams struct {
+	ID           uuid.UUID
+	Status       string
+	PaidByUserID *uuid.UUID
+	PaidAt       *time.Time
+	UpdatedAt    time.Time
+}
+
+// Nilai dari domain (MarkPaid/MarkRefunded); CHECK chk_payment_requests_paid jadi lapisan kedua.
+func (q *Queries) UpdatePaymentRequestStatus(ctx context.Context, arg UpdatePaymentRequestStatusParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updatePaymentRequestStatus,
+		arg.ID,
+		arg.Status,
+		arg.PaidByUserID,
+		arg.PaidAt,
+		arg.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

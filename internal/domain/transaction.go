@@ -151,6 +151,10 @@ type TransactionRepository interface {
 	// Idempotency-Key: operasi yang sudah ter-COMMIT). ErrNotFound jika tidak ada. Dipanggil
 	// SETELAH wallet dikunci, sehingga commit tx lain dengan reference sama sudah terlihat.
 	FindByReference(ctx context.Context, walletID uuid.UUID, typ TransactionType, ref uuid.UUID) (Transaction, error)
+	// FindByPaymentRequest: entri bertipe typ milik invoice (maks. satu — UNIQUE parsial
+	// (payment_request_id, type)). Rekonstruksi hasil checkout yang sudah ter-COMMIT; dipanggil
+	// setelah invoice dikunci. ErrNotFound jika tidak ada.
+	FindByPaymentRequest(ctx context.Context, paymentRequestID uuid.UUID, typ TransactionType) (Transaction, error)
 }
 
 // TransactionCursor: posisi keyset riwayat — entri terakhir halaman sebelumnya. Halaman berikutnya

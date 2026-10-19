@@ -66,7 +66,9 @@ func newTestAppWith(t *testing.T, opts appOptions) *testApp {
 	logCore, logs := observer.New(zap.DebugLevel)
 	walletSvc := wallet.NewService(wallet.Deps{Wallets: ledger, Transactions: ledger, Tx: ledger, Topups: ledger.Topups(), Gateway: gateway})
 
-	paymentSvc := payment.NewService(payment.Deps{Merchants: ledger.Merchants(), Payments: ledger.PaymentRequests()},
+	paymentSvc := payment.NewService(payment.Deps{
+		Merchants: ledger.Merchants(), Payments: ledger.PaymentRequests(), Wallets: ledger, Tx: ledger,
+	},
 		payment.Config{})
 
 	svc, err := auth.NewService(auth.Deps{Users: users, RefreshTokens: refresh, Hasher: hasher, Tokens: tokens},

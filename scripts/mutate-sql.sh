@@ -42,6 +42,10 @@ MUTATIONS=(
 	"payment-expire-boundary|db/queries/payment_requests.sql|s/expires_at <= \@now/expires_at < \@now/|TestPaymentRepoContract_Postgres/ExpireDue"
 	"payment-expire-order|db/queries/payment_requests.sql|s/\n    ORDER BY expires_at//|TestExpireDue_OrderIsExpiresAtNotPlan_Postgres"
 	"payment-expire-inner-status|db/queries/payment_requests.sql|s/WHERE status = 'pending' AND expires_at/WHERE expires_at/|TestPaymentRepoContract_Postgres/ExpireDue"
+	# Checkout (T2.4): invoice dikunci (satu pembayar menang), saldo merchant dikunci (credit
+	# serentak tidak hilang).
+	"payment-lock|db/queries/payment_requests.sql|s/WHERE id = \\\$1 FOR NO KEY UPDATE;/WHERE id = \\\$1;/|TestCheckoutSuite_Postgres/20_user"
+	"merchant-lock|db/queries/merchants.sql|s/\nFOR NO KEY UPDATE OF m;/;/|TestCheckoutSuite_Postgres/20_invoice"
 	# EKUIVALEN: lock baris token (OF rt) di GetRefreshTokenWithOwnerForUpdate. Rotate sudah
 	# mengunci baris users (LockUserByRefreshTokenHash) sebelum query ini, dan semua jalur yang
 	# mengubah refresh_tokens (Rotate, logout, logout-all) mengambil lock users yang sama → rotasi

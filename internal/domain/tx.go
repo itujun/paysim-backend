@@ -8,6 +8,8 @@ type Repos struct {
 	Wallets      WalletRepository
 	Transactions TransactionRepository
 	Topups       TopupTxRepository
+	Payments     PaymentRequestTxRepository
+	Merchants    MerchantTxRepository
 }
 
 // TxManager menjalankan fn di dalam satu transaksi DB: COMMIT jika fn mengembalikan nil,

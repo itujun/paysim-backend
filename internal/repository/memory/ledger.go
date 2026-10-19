@@ -73,7 +73,7 @@ func (l *Ledger) WithinTx(ctx context.Context, fn func(ctx context.Context, r do
 		}
 	}()
 
-	if err := fn(ctx, domain.Repos{Wallets: s, Transactions: s, Topups: s}); err != nil {
+	if err := fn(ctx, domain.Repos{Wallets: s, Transactions: s, Topups: s, Payments: paymentScope{s}, Merchants: merchantScope{s}}); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil { // setara COMMIT pgx yang gagal karena ctx batal
@@ -159,6 +159,29 @@ type txScope struct {
 	closed atomic.Bool
 	locked map[uuid.UUID]bool // wallet yang sudah dikunci tx ini
 	maxID  uuid.UUID          // ID terbesar yang sudah dikunci (urutan LockOrder)
+	// Jalur invoice: urutan kanonik payment_requests → wallets → merchants (lockRank). Lock
+	// ber-rank lebih rendah setelah rank lebih tinggi ditolak (errLockOrder) — di Postgres pola
+	// itu berpotensi deadlock dengan checkout/refund lain.
+	maxRank         lockRank
+	lockedPayments  map[uuid.UUID]bool
+	lockedMerchants map[uuid.UUID]bool
+}
+
+type lockRank int
+
+const (
+	rankPayment lockRank = iota + 1
+	rankWallet
+	rankMerchant
+)
+
+// takeRank mencatat lock ber-rank r; error bila tx ini sudah memegang lock ber-rank lebih tinggi.
+func (s *txScope) takeRank(r lockRank, what string) error {
+	if r < s.maxRank {
+		return fmt.Errorf("%w: %s setelah lock ber-urutan lebih tinggi (payment_requests → wallets → merchants)", errLockOrder, what)
+	}
+	s.maxRank = r
+	return nil
 }
 
 var (
@@ -179,6 +202,9 @@ func (s *txScope) LockByIDs(_ context.Context, ids ...uuid.UUID) ([]domain.Walle
 		return nil, errTxClosed
 	}
 	ids = domain.LockOrder(ids...)
+	if err := s.takeRank(rankWallet, "lock wallet"); err != nil {
+		return nil, err
+	}
 	out := make([]domain.Wallet, 0, len(ids))
 	for _, id := range ids {
 		w, ok := s.l.wallets[id]
@@ -218,8 +244,8 @@ func (s *txScope) UpdateBalance(_ context.Context, id uuid.UUID, newBalance doma
 	return nil
 }
 
-// Insert meniru CHECK constraint (lewat Validate) & FK wallet_id. FK merchant_id tidak
-// diperiksa: Ledger tidak menyimpan merchant.
+// Insert meniru CHECK constraint (lewat Validate), FK wallet_id/merchant_id/payment_request_id,
+// dan UNIQUE parsial (payment_request_id, type).
 func (s *txScope) Insert(_ context.Context, t domain.Transaction) error {
 	if s.closed.Load() {
 		return errTxClosed
@@ -231,6 +257,9 @@ func (s *txScope) Insert(_ context.Context, t domain.Transaction) error {
 		if _, ok := s.l.wallets[*t.WalletID]; !ok {
 			return errWalletFK
 		}
+	}
+	if err := s.checkInvoiceEntry(t); err != nil {
+		return err
 	}
 	// Presisi mikrodetik seperti TIMESTAMPTZ: entri beruntun bisa ber-created_at sama, sehingga
 	// pemecah seri (id) di pagination ikut teruji.

@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createMerchant = `-- name: CreateMerchant :one
@@ -74,6 +75,34 @@ func (q *Queries) GetMerchantByAPIKeyHash(ctx context.Context, apiKeyHash string
 	return i, err
 }
 
+const getMerchantByID = `-- name: GetMerchantByID :one
+SELECT m.id, m.user_id, m.business_name, m.api_key_hash, m.callback_url, m.balance, m.created_at, m.updated_at, u.is_active AS owner_active
+FROM merchants m JOIN users u ON u.id = m.user_id
+WHERE m.id = $1
+`
+
+type GetMerchantByIDRow struct {
+	Merchant    Merchant
+	OwnerActive bool
+}
+
+func (q *Queries) GetMerchantByID(ctx context.Context, id uuid.UUID) (GetMerchantByIDRow, error) {
+	row := q.db.QueryRow(ctx, getMerchantByID, id)
+	var i GetMerchantByIDRow
+	err := row.Scan(
+		&i.Merchant.ID,
+		&i.Merchant.UserID,
+		&i.Merchant.BusinessName,
+		&i.Merchant.ApiKeyHash,
+		&i.Merchant.CallbackUrl,
+		&i.Merchant.Balance,
+		&i.Merchant.CreatedAt,
+		&i.Merchant.UpdatedAt,
+		&i.OwnerActive,
+	)
+	return i, err
+}
+
 const getMerchantByUserID = `-- name: GetMerchantByUserID :one
 SELECT m.id, m.user_id, m.business_name, m.api_key_hash, m.callback_url, m.balance, m.created_at, m.updated_at, u.is_active AS owner_active
 FROM merchants m JOIN users u ON u.id = m.user_id
@@ -102,4 +131,53 @@ func (q *Queries) GetMerchantByUserID(ctx context.Context, userID uuid.UUID) (Ge
 		&i.OwnerActive,
 	)
 	return i, err
+}
+
+const lockMerchantByID = `-- name: LockMerchantByID :one
+SELECT m.id, m.user_id, m.business_name, m.api_key_hash, m.callback_url, m.balance, m.created_at, m.updated_at, u.is_active AS owner_active
+FROM merchants m JOIN users u ON u.id = m.user_id
+WHERE m.id = $1
+FOR NO KEY UPDATE OF m
+`
+
+type LockMerchantByIDRow struct {
+	Merchant    Merchant
+	OwnerActive bool
+}
+
+// Saldo merchant dimutasi checkout (credit) & refund (debit). OF m: hanya baris merchant yang
+// dikunci, status pemilik ikut terbaca di snapshot yang sama. FOR NO KEY UPDATE: konvensi lock
+// baris (INSERT transactions ber-FK merchant_id mengambil KEY SHARE yang tidak bentrok).
+func (q *Queries) LockMerchantByID(ctx context.Context, id uuid.UUID) (LockMerchantByIDRow, error) {
+	row := q.db.QueryRow(ctx, lockMerchantByID, id)
+	var i LockMerchantByIDRow
+	err := row.Scan(
+		&i.Merchant.ID,
+		&i.Merchant.UserID,
+		&i.Merchant.BusinessName,
+		&i.Merchant.ApiKeyHash,
+		&i.Merchant.CallbackUrl,
+		&i.Merchant.Balance,
+		&i.Merchant.CreatedAt,
+		&i.Merchant.UpdatedAt,
+		&i.OwnerActive,
+	)
+	return i, err
+}
+
+const updateMerchantBalance = `-- name: UpdateMerchantBalance :execrows
+UPDATE merchants SET balance = $2, updated_at = now() WHERE id = $1
+`
+
+type UpdateMerchantBalanceParams struct {
+	ID      uuid.UUID
+	Balance pgtype.Numeric
+}
+
+func (q *Queries) UpdateMerchantBalance(ctx context.Context, arg UpdateMerchantBalanceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateMerchantBalance, arg.ID, arg.Balance)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

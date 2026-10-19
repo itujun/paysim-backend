@@ -23,7 +23,9 @@ var ErrMerchantMissing = errors.New("payment: user merchant tidak punya profil m
 type Deps struct {
 	Merchants domain.MerchantReader
 	Payments  domain.PaymentRequestRepository
-	Now       func() time.Time // nil = time.Now; diganti di test
+	Wallets   domain.WalletReader // checkout: wallet pembayar
+	Tx        domain.TxManager    // checkout: debit wallet + credit merchant atomik
+	Now       func() time.Time    // nil = time.Now; diganti di test
 }
 
 type Config struct {
@@ -34,6 +36,8 @@ type Config struct {
 type Service struct {
 	merchants domain.MerchantReader
 	payments  domain.PaymentRequestRepository
+	wallets   domain.WalletReader
+	tx        domain.TxManager
 	cfg       Config
 	now       func() time.Time
 }
@@ -42,7 +46,7 @@ func NewService(d Deps, cfg Config) *Service {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Service{merchants: d.Merchants, payments: d.Payments, cfg: cfg, now: d.Now}
+	return &Service{merchants: d.Merchants, payments: d.Payments, wallets: d.Wallets, tx: d.Tx, cfg: cfg, now: d.Now}
 }
 
 // CreateInput: satu bentuk untuk dua jalur (Payment API dengan API key & dashboard dengan JWT);

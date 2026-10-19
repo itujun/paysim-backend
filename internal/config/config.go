@@ -64,6 +64,7 @@ type RateLimitConfig struct {
 	// Per merchant, berbagi jatah antara Payment API (API key) & dashboard (JWT). Longgar: satu
 	// invoice per pesanan pelanggan; hanya meredam integrasi yang loop.
 	PaymentCreate Rate `env:"RATE_LIMIT_PAYMENT_CREATE" envDefault:"60/1m"`
+	Checkout      Rate `env:"RATE_LIMIT_CHECKOUT" envDefault:"20/1m"` // per user, setara transfer
 }
 
 // Rate = Limit request per Period. Bentuk field sama dengan domain.RateLimit (bisa dikonversi

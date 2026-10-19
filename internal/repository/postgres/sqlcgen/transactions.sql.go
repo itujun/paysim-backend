@@ -13,6 +13,34 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getTransactionByPaymentRequest = `-- name: GetTransactionByPaymentRequest :one
+SELECT id, wallet_id, merchant_id, payment_request_id, type, amount, balance_after, reference_id, created_at FROM transactions WHERE payment_request_id = $1 AND type = $2
+`
+
+type GetTransactionByPaymentRequestParams struct {
+	PaymentRequestID *uuid.UUID
+	Type             string
+}
+
+// Rekonstruksi checkout/refund yang sudah ter-COMMIT (invoice sudah dikunci pemanggil). Paling
+// banyak satu baris: UNIQUE parsial uq_transactions_payment_request_type (sekaligus index-nya).
+func (q *Queries) GetTransactionByPaymentRequest(ctx context.Context, arg GetTransactionByPaymentRequestParams) (Transaction, error) {
+	row := q.db.QueryRow(ctx, getTransactionByPaymentRequest, arg.PaymentRequestID, arg.Type)
+	var i Transaction
+	err := row.Scan(
+		&i.ID,
+		&i.WalletID,
+		&i.MerchantID,
+		&i.PaymentRequestID,
+		&i.Type,
+		&i.Amount,
+		&i.BalanceAfter,
+		&i.ReferenceID,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getWalletTransactionByReference = `-- name: GetWalletTransactionByReference :one
 SELECT id, wallet_id, merchant_id, payment_request_id, type, amount, balance_after, reference_id, created_at FROM transactions
 WHERE reference_id = $1 AND wallet_id = $2 AND type = $3

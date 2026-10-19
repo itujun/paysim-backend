@@ -26,6 +26,10 @@ func (f *fakeMerchants) GetByUserID(context.Context, uuid.UUID) (domain.Merchant
 	panic("tidak dipakai APIKeyAuth")
 }
 
+func (f *fakeMerchants) GetByID(context.Context, uuid.UUID) (domain.Merchant, error) {
+	panic("tidak dipakai APIKeyAuth")
+}
+
 func (f *fakeMerchants) GetByAPIKeyHash(_ context.Context, hash string) (domain.Merchant, error) {
 	f.calls++
 	if f.err != nil {

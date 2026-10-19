@@ -25,7 +25,7 @@ func newEnv(t *testing.T, cfg Config) *env {
 	t.Helper()
 	l := memory.NewLedger()
 	return &env{
-		svc: NewService(Deps{Merchants: l.Merchants(), Payments: l.PaymentRequests(),
+		svc: NewService(Deps{Merchants: l.Merchants(), Payments: l.PaymentRequests(), Wallets: l, Tx: l,
 			Now: func() time.Time { return fixedNow }}, cfg),
 		ledger: l,
 		users:  memory.NewUserRepository(l),

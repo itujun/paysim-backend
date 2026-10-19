@@ -28,6 +28,8 @@ func (m *TxManager) WithinTx(ctx context.Context, fn func(ctx context.Context, r
 			Wallets:      walletTxRepo{WalletReader{q: q}},
 			Transactions: transactionTxRepo{q: q},
 			Topups:       topupTxRepo{q: q},
+			Payments:     paymentTxRepo{q: q},
+			Merchants:    merchantTxRepo{q: q},
 		})
 	})
 }

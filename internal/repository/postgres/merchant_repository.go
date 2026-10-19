@@ -44,3 +44,38 @@ func merchantWithOwner(row sqlcgen.Merchant, active bool) (domain.Merchant, erro
 	m.OwnerActive = active
 	return m, err
 }
+
+func (r MerchantRepository) GetByID(ctx context.Context, id uuid.UUID) (domain.Merchant, error) {
+	row, err := r.q.GetMerchantByID(ctx, id)
+	if err != nil {
+		return domain.Merchant{}, fmt.Errorf("postgres: get merchant %s: %w", id, notFound(err))
+	}
+	return merchantWithOwner(row.Merchant, row.OwnerActive)
+}
+
+// merchantTxRepo sengaja tidak diekspor: hanya dibuat TxManager dengan q yang terikat ke tx,
+// sehingga lock & update saldo merchant tidak bisa dipanggil di luar transaksi.
+type merchantTxRepo struct {
+	q *sqlcgen.Queries
+}
+
+var _ domain.MerchantTxRepository = merchantTxRepo{}
+
+func (r merchantTxRepo) LockByID(ctx context.Context, id uuid.UUID) (domain.Merchant, error) {
+	row, err := r.q.LockMerchantByID(ctx, id)
+	if err != nil {
+		return domain.Merchant{}, fmt.Errorf("postgres: lock merchant %s: %w", id, notFound(err))
+	}
+	return merchantWithOwner(row.Merchant, row.OwnerActive)
+}
+
+func (r merchantTxRepo) UpdateBalance(ctx context.Context, id uuid.UUID, newBalance domain.Money) error {
+	n, err := r.q.UpdateMerchantBalance(ctx, sqlcgen.UpdateMerchantBalanceParams{ID: id, Balance: fromMoney(newBalance)})
+	if err != nil {
+		return fmt.Errorf("postgres: update merchant balance: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("postgres: update merchant balance %s: %w", id, domain.ErrNotFound)
+	}
+	return nil
+}

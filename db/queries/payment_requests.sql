@@ -22,3 +22,15 @@ WHERE status = 'pending' AND id IN (
     LIMIT @batch
     FOR NO KEY UPDATE SKIP LOCKED
 );
+
+-- Gerbang idempotensi alami checkout/refund: invoice dikunci PERTAMA, lalu wallet, lalu merchant
+-- (urutan kanonik jalur invoice). FOR NO KEY UPDATE: tidak bentrok dengan FOR KEY SHARE milik
+-- INSERT transactions yang merujuk invoice ini (FK payment_request_id) — konvensi lock baris.
+-- name: LockPaymentRequestByID :one
+SELECT * FROM payment_requests WHERE id = $1 FOR NO KEY UPDATE;
+
+-- Nilai dari domain (MarkPaid/MarkRefunded); CHECK chk_payment_requests_paid jadi lapisan kedua.
+-- name: UpdatePaymentRequestStatus :execrows
+UPDATE payment_requests
+SET status = $2, paid_by_user_id = $3, paid_at = $4, updated_at = $5
+WHERE id = $1;

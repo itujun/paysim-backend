@@ -116,3 +116,13 @@ func toDomainTransaction(r sqlcgen.Transaction) (domain.Transaction, error) {
 		CreatedAt:        r.CreatedAt,
 	}, nil
 }
+
+func (r transactionTxRepo) FindByPaymentRequest(ctx context.Context, paymentRequestID uuid.UUID, typ domain.TransactionType) (domain.Transaction, error) {
+	row, err := r.q.GetTransactionByPaymentRequest(ctx, sqlcgen.GetTransactionByPaymentRequestParams{
+		PaymentRequestID: &paymentRequestID, Type: string(typ),
+	})
+	if err != nil {
+		return domain.Transaction{}, fmt.Errorf("postgres: find %s transaction of payment request %s: %w", typ, paymentRequestID, notFound(err))
+	}
+	return toDomainTransaction(row)
+}

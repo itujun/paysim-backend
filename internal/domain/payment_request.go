@@ -166,3 +166,12 @@ type PaymentRequestRepository interface {
 	// checkout memutuskan sendiri lewat IsExpired. Mengembalikan jumlah baris yang diubah.
 	ExpireDue(ctx context.Context, now time.Time, limit int) (int, error)
 }
+
+// PaymentRequestTxRepository hanya tersedia lewat Repos di dalam TxManager.WithinTx: baris
+// invoice dikunci PERTAMA (gerbang idempotensi alami checkout & refund), lalu wallet, lalu merchant.
+type PaymentRequestTxRepository interface {
+	// LockByID mengunci invoice (FOR NO KEY UPDATE). ErrNotFound bila tidak ada.
+	LockByID(ctx context.Context, id uuid.UUID) (PaymentRequest, error)
+	// UpdateStatus menyimpan Status, PaidByUserID, PaidAt, UpdatedAt hasil MarkPaid/MarkRefunded.
+	UpdateStatus(ctx context.Context, p PaymentRequest) error
+}

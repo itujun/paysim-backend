@@ -94,3 +94,31 @@ func (r PaymentRequestRepository) ExpireDue(ctx context.Context, now time.Time, 
 	}
 	return int(n), nil
 }
+
+// paymentTxRepo sengaja tidak diekspor: lock invoice hanya bermakna di dalam transaksi.
+type paymentTxRepo struct {
+	q *sqlcgen.Queries
+}
+
+var _ domain.PaymentRequestTxRepository = paymentTxRepo{}
+
+func (r paymentTxRepo) LockByID(ctx context.Context, id uuid.UUID) (domain.PaymentRequest, error) {
+	row, err := r.q.LockPaymentRequestByID(ctx, id)
+	if err != nil {
+		return domain.PaymentRequest{}, fmt.Errorf("postgres: lock payment request %s: %w", id, notFound(err))
+	}
+	return toDomainPaymentRequest(row)
+}
+
+func (r paymentTxRepo) UpdateStatus(ctx context.Context, p domain.PaymentRequest) error {
+	n, err := r.q.UpdatePaymentRequestStatus(ctx, sqlcgen.UpdatePaymentRequestStatusParams{
+		ID: p.ID, Status: string(p.Status), PaidByUserID: p.PaidByUserID, PaidAt: p.PaidAt, UpdatedAt: p.UpdatedAt,
+	})
+	if err != nil {
+		return fmt.Errorf("postgres: update payment request status: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("postgres: update payment request %s: %w", p.ID, domain.ErrNotFound)
+	}
+	return nil
+}

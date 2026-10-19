@@ -2,6 +2,8 @@ package middleware
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -153,7 +155,7 @@ func TestIdempotency_PayloadMismatch(t *testing.T) {
 		store := memory.NewIdempotencyStore(nil)
 		h := newIdemHarness(t, store)
 		sc := domain.IdempotencyScope{UserID: user, Endpoint: idemTestEndpoint, Key: key}
-		if _, _, err := store.Begin(context.Background(), sc, requestHash([]byte(amountBody)), time.Minute); err != nil {
+		if _, _, err := store.Begin(context.Background(), sc, requestHash(nil, []byte(amountBody)), time.Minute); err != nil {
 			t.Fatal(err)
 		}
 		if w := h.send(t, user, key, `{"amount":"1.00"}`, ""); w.Code != http.StatusUnprocessableEntity {
@@ -357,15 +359,42 @@ func TestIdempotency_BodyTooLarge(t *testing.T) {
 
 func TestRequestHash(t *testing.T) {
 	same := []string{`{"a":"1","b":[1,2.50]}`, "{ \"b\" : [1, 2.50],\n\t\"a\":\"1\" }"}
-	if requestHash([]byte(same[0])) != requestHash([]byte(same[1])) {
+	if requestHash(nil, []byte(same[0])) != requestHash(nil, []byte(same[1])) {
 		t.Error("spasi/urutan key mengubah hash")
 	}
 	for _, diff := range []string{`{"a":"2","b":[1,2.50]}`, `{"a":"1","b":[1,2.5]}`, `{"a":"1","b":[1,2.50],"c":null}`, `{"a":"1"}{"b":2}`} {
-		if requestHash([]byte(diff)) == requestHash([]byte(same[0])) {
+		if requestHash(nil, []byte(diff)) == requestHash(nil, []byte(same[0])) {
 			t.Errorf("%s: hash sama dengan %s", diff, same[0])
 		}
 	}
-	if requestHash([]byte(`{rusak`)) == requestHash([]byte(`{rusak lain`)) {
+	if requestHash(nil, []byte(`{rusak`)) == requestHash(nil, []byte(`{rusak lain`)) {
 		t.Error("body bukan JSON harus di-hash mentah (berbeda)")
+	}
+}
+
+func TestRequestHash_PathParams(t *testing.T) {
+	body := []byte(`{}`)
+	a := gin.Params{{Key: "id", Value: "01a1-aaaa"}}
+	b := gin.Params{{Key: "id", Value: "01a1-bbbb"}}
+	if requestHash(a, body) == requestHash(b, body) {
+		t.Error("key sama untuk invoice berbeda menghasilkan hash sama → replay respons invoice lain")
+	}
+	if requestHash(a, body) == requestHash(nil, body) {
+		t.Error("path param tidak ikut hash")
+	}
+	// Route tanpa param: format lama (SHA-256 body kanonik) — record tersimpan tetap cocok.
+	sum := sha256.Sum256([]byte(`{}`))
+	if got := requestHash(nil, []byte(`{ }`)); got != hex.EncodeToString(sum[:]) {
+		t.Errorf("hash tanpa param berubah format: %s", got)
+	}
+	// Urutan param tidak berpengaruh; batas key/value tidak bisa digeser lewat isi nilai.
+	ab := gin.Params{{Key: "a", Value: "1"}, {Key: "b", Value: "2"}}
+	ba := gin.Params{{Key: "b", Value: "2"}, {Key: "a", Value: "1"}}
+	if requestHash(ab, body) != requestHash(ba, body) {
+		t.Error("urutan param mengubah hash")
+	}
+	// Tanpa pemisah antar param, "a=1b=2" (satu param) == "a=1"+"b=2" (dua param).
+	if requestHash(gin.Params{{Key: "a", Value: "1b=2"}}, body) == requestHash(gin.Params{{Key: "a", Value: "1"}, {Key: "b", Value: "2"}}, body) {
+		t.Error("nilai param bisa meniru param lain")
 	}
 }

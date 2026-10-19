@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -80,7 +82,7 @@ func Idempotency(cfg IdempotencyConfig, endpoint string) gin.HandlerFunc {
 		c.Request.Body = io.NopCloser(bytes.NewReader(body))
 
 		scope := domain.IdempotencyScope{UserID: p.UserID, Endpoint: endpoint, Key: key}
-		hash := requestHash(body)
+		hash := requestHash(c.Params, body)
 		beginCtx, cancel := context.WithTimeout(c.Request.Context(), beginTimeout)
 		token, existing, err := cfg.Store.Begin(beginCtx, scope, hash, cfg.ProcessingTTL)
 		cancel()
@@ -144,7 +146,32 @@ func validIdempotencyKey(k string) bool {
 // requestHash = SHA-256 body JSON yang dikanonikalisasi (decode → marshal ulang: spasi & urutan
 // key tidak berpengaruh, angka dipertahankan apa adanya lewat json.Number). Body yang bukan JSON
 // valid di-hash mentah — handler yang akan menolaknya (400, key dilepas).
-func requestHash(body []byte) string {
+//
+// Path param (mis. :id invoice di POST /payments/:id/pay) ikut di-hash: resource ada di path dan
+// body checkout kosong, jadi tanpa ini key yang sama untuk invoice B memutar ulang respons invoice
+// A (B tidak terbayar, klien mengira lunas). Route tanpa param = hash body saja — identik dengan
+// format sebelumnya, record tersimpan (TTL 24 jam) tetap cocok.
+func requestHash(params gin.Params, body []byte) string {
+	canon := canonicalBody(body)
+	if len(params) > 0 {
+		ps := slices.Clone(params)
+		slices.SortFunc(ps, func(a, b gin.Param) int { return strings.Compare(a.Key, b.Key) })
+		var b bytes.Buffer
+		for _, p := range ps { // pemisah NUL: nilai param tidak bisa "menggeser" batas key/value
+			b.WriteString(p.Key)
+			b.WriteByte('=')
+			b.WriteString(p.Value)
+			b.WriteByte(0)
+		}
+		b.WriteByte(0)
+		b.Write(canon)
+		canon = b.Bytes()
+	}
+	sum := sha256.Sum256(canon)
+	return hex.EncodeToString(sum[:])
+}
+
+func canonicalBody(body []byte) []byte {
 	canon := body
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
@@ -154,8 +181,7 @@ func requestHash(body []byte) string {
 			canon = b
 		}
 	}
-	sum := sha256.Sum256(canon)
-	return hex.EncodeToString(sum[:])
+	return canon
 }
 
 func replay(c *gin.Context, rec domain.IdempotencyRecord, hash string) {

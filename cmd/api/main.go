@@ -101,6 +101,8 @@ func run() error {
 	paymentSvc := payment.NewService(payment.Deps{
 		Merchants: merchants,
 		Payments:  postgres.NewPaymentRequestRepository(pool),
+		Wallets:   postgres.NewWalletReader(pool),
+		Tx:        postgres.NewTxManager(pool),
 	}, payment.Config{RequireHTTPSCallback: cfg.App.IsProduction()})
 
 	if cfg.App.IsProduction() {
@@ -143,6 +145,7 @@ func run() error {
 			Topup:          domain.RateLimit(cfg.RateLimit.Topup),
 			SimulatedTopup: domain.RateLimit(cfg.RateLimit.SimulatedTopup),
 			PaymentCreate:  domain.RateLimit(cfg.RateLimit.PaymentCreate),
+			Checkout:       domain.RateLimit(cfg.RateLimit.Checkout),
 		},
 	})
 

@@ -39,7 +39,7 @@ type RouterDeps struct {
 
 // RateLimits: batas per endpoint sensitif (config.RateLimitConfig).
 type RateLimits struct {
-	Register, Login, LoginEmail, Refresh, Logout, Transfer, Topup, SimulatedTopup, PaymentCreate domain.RateLimit
+	Register, Login, LoginEmail, Refresh, Logout, Transfer, Topup, SimulatedTopup, PaymentCreate, Checkout domain.RateLimit
 }
 
 // Nama policy rate limit: bagian key Redis (ratelimit:{nama}:{subjek}) & header RateLimit-Policy.
@@ -54,6 +54,7 @@ const (
 	rlTopup          = "wallet.topup"
 	rlSimulatedTopup = "wallet.topup_simulated"
 	rlPaymentCreate  = "payment.create" // per merchant, berbagi antara API key & dashboard
+	rlCheckout       = "payment.checkout"
 )
 
 // Nama endpoint di key Idempotency (idempotency:{user_id}:{endpoint}:{key}) — bagian dari
@@ -64,6 +65,7 @@ const (
 	// Dua route create payment berbagi scope: key yang sama lewat API key atau dashboard =
 	// operasi yang sama milik merchant yang sama.
 	idemPaymentCreate = "payment.create"
+	idemCheckout      = "payment.checkout"
 )
 
 // NewRouter merakit middleware global dan seluruh route API.
@@ -171,6 +173,13 @@ func NewRouter(d RouterDeps) *gin.Engine {
 	{
 		paymentsAPI.POST("", createPayment...)
 	}
+	// Checkout invoice oleh user (JWT): halaman bayar + bayar dengan saldo wallet. Terpisah dari
+	// grup /payments (API key) — path sama, autentikasi berbeda per route.
+	userOnly := middleware.RequireRole(domain.RoleUser)
+	authed.GET("/payments/:id", userOnly, d.Payment.GetCheckout)
+	authed.POST("/payments/:id/pay", userOnly, byUser(rlCheckout, d.RateLimits.Checkout),
+		middleware.Idempotency(d.Idempotency, idemCheckout), d.Payment.Checkout)
+
 	// Dashboard merchant (JWT): API key tidak boleh ada di browser.
 	merchantGroup := authed.Group("/merchant", middleware.RequireRole(domain.RoleMerchant))
 	{

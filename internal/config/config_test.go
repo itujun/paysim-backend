@@ -63,7 +63,7 @@ func TestLoad_Defaults(t *testing.T) {
 		rl.Register != (Rate{10, time.Hour}) || rl.Login != (Rate{10, time.Minute}) ||
 		rl.LoginEmail != (Rate{10, 15 * time.Minute}) || rl.Refresh != (Rate{30, time.Minute}) || rl.Logout != (Rate{30, time.Minute}) ||
 		rl.Transfer != (Rate{20, time.Minute}) || rl.Topup != (Rate{5, time.Minute}) ||
-		rl.SimulatedTopup != (Rate{10, time.Minute}) || rl.PaymentCreate != (Rate{60, time.Minute}) {
+		rl.SimulatedTopup != (Rate{10, time.Minute}) || rl.PaymentCreate != (Rate{60, time.Minute}) || rl.Checkout != (Rate{20, time.Minute}) {
 		t.Errorf("default rate limit tidak sesuai: %+v proxies=%v", rl, cfg.HTTP.TrustedProxies)
 	}
 	if w := cfg.Worker; w.PaymentExpiryInterval != time.Minute || w.PaymentExpiryBatch != 500 {
