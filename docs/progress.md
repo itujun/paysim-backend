@@ -2,11 +2,11 @@
 
 *Jembatan antar sesi. Baca di awal sesi, perbarui di commit yang sama dengan task yang diselesaikan. Ringkas: posisi, keputusan + alasan, isu terbuka. Detail perubahan ada di `git log --grep "T<id>"`.*
 
-**Terakhir diperbarui:** 2026-10-16 · **Posisi:** Fase 1 — Auth & RBAC (T1.1–T1.7), fondasi wallet/ledger (T1.8), get balance (T1.9), transfer P2P (T1.10), test konkurensi transfer (T1.11), setup Midtrans (T1.12), create top-up Midtrans (T1.13), webhook Midtrans (T1.14), credit top-up atomik (T1.15), status top-up `GET /api/wallet/topups/:id` (T1.15b), top-up simulasi instan (T1.16), sinyal fitur `GET /api/config` (T1.16b), riwayat transaksi `GET /api/wallet/transactions` (T1.17) selesai; integration test Postgres (T1.18) selesai; **T2.5 Idempotency-Key** selesai (dimajukan); **T4.2 rate limit** selesai (dimajukan) — berikutnya sesuai urutan disepakati: (1) frontend slice T0.9–T0.10 + T3.1–T3.5 + CI frontend, (2) T2.1–T2.4, (3) T2.6–T2.8 + SSRF, (4) T2.9–T2.11 refund, T2.12 diselipkan per task
+**Terakhir diperbarui:** 2026-10-19 · **Posisi:** Fase 1 — Auth & RBAC (T1.1–T1.7), fondasi wallet/ledger (T1.8), get balance (T1.9), transfer P2P (T1.10), test konkurensi transfer (T1.11), setup Midtrans (T1.12), create top-up Midtrans (T1.13), webhook Midtrans (T1.14), credit top-up atomik (T1.15), status top-up `GET /api/wallet/topups/:id` (T1.15b), top-up simulasi instan (T1.16), sinyal fitur `GET /api/config` (T1.16b), riwayat transaksi `GET /api/wallet/transactions` (T1.17) selesai; integration test Postgres (T1.18) selesai; **T2.5 Idempotency-Key** selesai (dimajukan); **T4.2 rate limit** selesai (dimajukan) — **repo frontend: T0.9–T0.10 + CI + README selesai** — berikutnya sesuai urutan disepakati: (1) frontend slice T3.1–T3.5, (2) T2.1–T2.4, (3) T2.6–T2.8 + SSRF, (4) T2.9–T2.11 refund, T2.12 diselipkan per task
 
 ## Status Task
 
-### Fase 0 — Scaffolding (backend selesai, frontend belum)
+### Fase 0 — Scaffolding (selesai)
 
 | ID | Task | Status | Commit |
 |---|---|---|---|
@@ -18,9 +18,9 @@
 | T0.6 | Logging zap + request ID | ✅ | `2d21e8e` |
 | T0.7 | Dockerfile + docker-compose | ✅ | `79ba686`, `3bfc990` |
 | T0.8 | GitHub Actions CI | ✅ hijau di GitHub | `0a9689e` |
-| T0.9 | Vite + React + TS + Tailwind + shadcn | ⏳ repo frontend | — |
-| T0.10 | ESLint + Prettier | ⏳ repo frontend | — |
-| T0.11 | README awal | ✅ backend · ⏳ frontend | `0f3355a` |
+| T0.9 | Vite + React + TS + Tailwind + shadcn | ✅ repo frontend | frontend `48ba5f9` |
+| T0.10 | ESLint + Prettier (+ CI frontend) | ✅ repo frontend | frontend `48ba5f9` |
+| T0.11 | README awal | ✅ backend · ✅ frontend | `0f3355a`, frontend `48ba5f9` |
 
 ### Fase 1 — Auth + Wallet Inti
 
@@ -201,6 +201,12 @@
 | **`RATE_LIMIT_ENABLED=false`** mematikan semua limit (rule jadi pass-through; validasi nama/subjek tetap); di production → WARN saat startup. Router test default tanpa limiter (banyak login dari IP sama), test limit memasang `appOptions.rateLimits` + jam palsu | e2e/uji beban T4.3 (100 transfer serentak satu user) tidak menabrak limit |
 | **Verifikasi T4.2**: contract limiter 7 kasus (burst, key terpisah, refund, refund ≤ penuh, pulih bertahap, 50 serentak → tepat 10, error) hijau memory + Redis; TTL & presisi TAT di Redis asli. **Mutation test manual 25/25 tertangkap + 1 ekuivalen**: Lua tanpa batas / tanpa PX / refund no-op, domain ditolak-tetap-mengonsumsi / burst +1, middleware tanpa refund / refund ke limiter salah / tanpa breaker / half-open tanpa CAS (semua serentak jadi probe) / probe sukses tidak menutup breaker / probe batal tidak melepas klaim / fail closed / ctx batal dianggap gangguan / email tanpa normalisasi / body tidak dikembalikan / IPv6 tanpa /64 / cek-dulu-catat-belakangan, router trust-all / rule email per IP / rule email menghitung semua / Idempotency sebelum limit / register merchant tanpa limit, memory tanpa sweep. **Ekuivalen**: `string.format('%.0f')` → angka mentah di Lua (Redis 8 mengonversi argumen angka `redis.call` dengan presisi penuh, terverifikasi; dipertahankan karena `tostring` membulatkan ke 14 digit). **e2e server asli**: login 11× → 429 `Retry-After: 6`; 10 password salah dari 10 IP (XFF lewat proxy tepercaya) → login benar ke-11 429 `Retry-After: 90`; transfer 21× → 20×201 + 429; topup Midtrans 6× → 5×201 + 429; Redis pause (lihat baris di atas) | Bukti test menjaga setiap aturan inti |
 | Keputusan Fase 2 (diambil saat review rencana, dikerjakan di T2.x): **secret webhook per-merchant** (`merchants.webhook_secret`, terenkripsi AES-256-GCM dengan env `WEBHOOK_SECRET_KEY`, tampil sekali saat register + endpoint rotate di T2.6) menggantikan `WEBHOOK_HMAC_SECRET` global; **create payment = satu usecase, dua route** (`POST /api/payments` API key + `POST /api/merchant/payments` JWT, `Principal` sama) | Secret global = merchant A bisa memalsukan webhook merchant B + satu bocor semua ganti (pola Stripe/Midtrans/Xendit, PRD US3.3). HMAC butuh secret mentah (tidak bisa di-hash) → dienkripsi agar dump DB saja tidak cukup. API key tidak boleh di browser → dashboard butuh jalur JWT |
+| **Repo frontend (T0.9–T0.11)**: `create-vite` 9 (React 19.2, TypeScript ~6.0 `strict` + `noUncheckedIndexedAccess`, Vite 8), Tailwind v4 lewat `@tailwindcss/vite` (**tanpa `tailwind.config.ts`** — konfigurasi di `src/index.css`, menyimpang dari struktur architecture Bagian 6), shadcn/ui base **Radix** preset Nova (Geist, lucide). Alias `@/` → `src/` | Tailwind v4 tidak lagi memakai file config JS. Radix = base shadcn paling banyak contoh/dokumentasinya |
+| **Dev: proxy Vite `/api` → `DEV_API_PROXY_TARGET` (default `localhost:8080`)**, bukan `VITE_API_URL` + CORS | Browser melihat satu origin seperti production (Caddy) → backend tidak perlu CORS dan cookie refresh `SameSite=Strict; Path=/api/auth` bekerja tanpa perlakuan khusus. Env proxy hanya dibaca `vite.config.ts`, tidak masuk bundle |
+| Template `create-vite` kini memakai **oxlint** → diganti **ESLint 10 + typescript-eslint `strictTypeChecked`** (type-aware) + react-hooks + react-refresh + `eslint-config-prettier`; Prettier + `prettier-plugin-tailwindcss` (urut class, juga di `cn`/`cva`). `lint` = `--max-warnings=0` | Sesuai T0.10; aturan type-aware seperti `no-floating-promises` menangkap mutasi uang / refresh yang tidak di-await (diverifikasi dengan file probe). TypeScript dikunci `~6.0` karena peer typescript-eslint `<6.1` |
+| shadcn memasang paket **`cn`** (resmi `shadcn-ui/cn`, pengganti `clsx` + `tailwind-merge`) — diperiksa: maintainer shadcn, tanpa install script. CLI `shadcn` dipindah ke devDependencies (hanya dipakai untuk `shadcn/tailwind.css` saat build + CLI) | Menghindari dependency asing tanpa verifikasi |
+| `npm audit`: 7 high (`braces` DoS, transitif dari CLI `shadcn` → `fast-glob`/`micromatch`), **tanpa perbaikan upstream**; dependency production 0. CI menjalankan `npm audit --omit=dev --audit-level=high` | Hanya CLI dev yang terdampak, tidak ikut ke bundle browser. Ditinjau ulang saat shadcn rilis versi baru |
+| CI frontend (`.github/workflows/ci.yml`, Node dari `.nvmrc` = 24): `npm ci` → lint → format check → `tsc -b` + `vite build` → audit production | Setara pola CI backend (concurrency, `permissions: contents: read`) |
 | Helper error di `internal/handler/http/response` | Format `{ "error": { code, message } }` dipakai handler & middleware dari satu tempat |
 
 ## Isu Terbuka
@@ -226,7 +232,6 @@
 - [ ] **Frontend — dua bentuk response dibungkus di SATU tempat** (`lib/api-client.ts`): `apiGet<T>` dkk. selalu unwrap `{ data, meta? }` untuk endpoint resource; `authPost<T>` terpisah tanpa unwrap, hanya dipakai `features/auth/api.ts`. `features/*/api.ts` lain tidak boleh tahu soal envelope. Single-flight refresh + penanganan 401 juga di `request()` yang sama. Uang selalu string desimal → tampilkan via `Intl.NumberFormat`, jangan `parseFloat` untuk aritmetika. **Input** uang juga wajib string (`"amount": "25000.50"`) — number JSON ditolak 400 (`POST /api/wallet/transfer` memakai `apiPost` yang ikut unwrap `{data}`). Top-up: arahkan ke `redirect_url` (bukan popup), tangani `502 PAYMENT_GATEWAY_ERROR` dengan menawarkan top-up simulasi (T1.16); saldo baru berubah setelah webhook — halaman hasil polling `GET /api/wallet/topups/:id` (TanStack Query `refetchInterval`, berhenti saat status bukan `pending`; 404 = top-up bukan milik user)
 - [ ] **Frontend — riwayat (T1.17)**: TanStack `useInfiniteQuery` dengan `getNextPageParam: (p) => p.meta.next_cursor ?? undefined` — `apiGet` untuk endpoint list wajib mengembalikan `{ data, meta }` (jangan buang `meta` saat unwrap). `from`/`to` dikirim RFC3339 **dengan offset** (mis. awal hari lokal `2026-10-01T00:00:00+07:00`, `to` = awal hari berikutnya, eksklusif). Label pakai `direction` + `counterparty_wallet_id` ("Transfer ke 01a1…"), `topup_simulated` → badge "Simulasi". Cursor diperlakukan opaque (jangan di-parse). Ganti filter = reset cursor
 - [ ] **Frontend — top-up simulasi**: `source = "simulated"` (respons simulasi & `GET /topups/:id`) ditampilkan dengan label jelas **"Mode Simulasi (demo)"**. Tombol simulasi hanya tampil bila `GET /api/config` → `features.simulated_topup === true` (✅ T1.16b; satu query TanStack Query `staleTime: Infinity`). Tetap tangani 404 pada aksi simulasi sebagai pertahanan kedua (env berubah tanpa reload)
-- [ ] Repo frontend butuh CI (lint → typecheck → build) dan README sendiri
 - [ ] Log internal go-redis masih lewat `log` bawaan Go, belum zap (Fase 4 / T4.4)
 - [ ] Samakan versi Go antara `CLAUDE.md` (1.27.x) dan proyek (1.26.5)
 
