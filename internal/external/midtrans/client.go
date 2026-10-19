@@ -32,7 +32,11 @@ type Config struct {
 	// NotificationURL opsional: dikirim sebagai X-Override-Notification (menggantikan URL di
 	// dashboard untuk transaksi ini) — dipakai dev lokal lewat tunnel.
 	NotificationURL string
-	Timeout         time.Duration
+	// FinishURL opsional: dikirim sebagai callbacks.finish — halaman Snap mengarahkan browser
+	// kembali ke sini dengan query ?order_id=..&status_code=..&transaction_status=..
+	// Kosong → Finish URL di dashboard Midtrans.
+	FinishURL string
+	Timeout   time.Duration
 }
 
 type Client struct {
@@ -40,6 +44,7 @@ type Client struct {
 	snapURL         string
 	serverKey       string
 	notificationURL string
+	finishURL       string
 	timeout         time.Duration
 }
 
@@ -57,6 +62,7 @@ func New(cfg Config) *Client {
 		snapURL:         url,
 		serverKey:       cfg.ServerKey,
 		notificationURL: cfg.NotificationURL,
+		finishURL:       cfg.FinishURL,
 		timeout:         cfg.Timeout,
 	}
 }
@@ -66,7 +72,12 @@ type snapRequest struct {
 		OrderID     string `json:"order_id"`
 		GrossAmount int64  `json:"gross_amount"` // rupiah utuh: IDR tidak menerima sen
 	} `json:"transaction_details"`
-	Expiry *snapExpiry `json:"expiry,omitempty"`
+	Expiry    *snapExpiry    `json:"expiry,omitempty"`
+	Callbacks *snapCallbacks `json:"callbacks,omitempty"`
+}
+
+type snapCallbacks struct {
+	Finish string `json:"finish"`
 }
 
 type snapExpiry struct {
@@ -85,7 +96,7 @@ type snapResponse struct {
 // rusak) dibungkus domain.ErrGatewayUnavailable; detail aslinya ikut sebagai teks (bukan %w)
 // agar timeout gateway tidak terbaca sebagai context.DeadlineExceeded milik request.
 func (c *Client) CreatePayment(ctx context.Context, req domain.GatewayPaymentRequest) (domain.GatewayPayment, error) {
-	body, err := json.Marshal(newSnapRequest(req))
+	body, err := json.Marshal(newSnapRequest(req, c.finishURL))
 	if err != nil {
 		return domain.GatewayPayment{}, fmt.Errorf("midtrans: encode request: %w", err)
 	}
@@ -137,7 +148,7 @@ func (c *Client) CreatePayment(ctx context.Context, req domain.GatewayPaymentReq
 	return domain.GatewayPayment{Token: out.Token, RedirectURL: out.RedirectURL}, nil
 }
 
-func newSnapRequest(req domain.GatewayPaymentRequest) snapRequest {
+func newSnapRequest(req domain.GatewayPaymentRequest, finishURL string) snapRequest {
 	var r snapRequest
 	r.TransactionDetails.OrderID = req.OrderID
 	r.TransactionDetails.GrossAmount = int64(req.Amount) / 100
@@ -147,6 +158,9 @@ func newSnapRequest(req domain.GatewayPaymentRequest) snapRequest {
 			Unit:      "minute",
 			Duration:  int64(req.Expiry / time.Minute),
 		}
+	}
+	if finishURL != "" {
+		r.Callbacks = &snapCallbacks{Finish: finishURL}
 	}
 	return r
 }

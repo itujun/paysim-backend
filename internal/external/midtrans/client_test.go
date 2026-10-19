@@ -201,8 +201,18 @@ func TestNew_BaseURL(t *testing.T) {
 func TestNewSnapRequest_NoExpiryWhenZero(t *testing.T) {
 	req := sampleRequest()
 	req.Expiry = 0
-	b, _ := json.Marshal(newSnapRequest(req))
+	b, _ := json.Marshal(newSnapRequest(req, ""))
 	if strings.Contains(string(b), "expiry") {
 		t.Errorf("body = %s; expiry harus dihilangkan (default Midtrans)", b)
+	}
+	if strings.Contains(string(b), "callbacks") {
+		t.Errorf("body = %s; callbacks harus dihilangkan bila FinishURL kosong (pakai dashboard)", b)
+	}
+}
+
+func TestNewSnapRequest_FinishURL(t *testing.T) {
+	b, _ := json.Marshal(newSnapRequest(sampleRequest(), "https://paysim.example/user/topups/finish"))
+	if !strings.Contains(string(b), `"callbacks":{"finish":"https://paysim.example/user/topups/finish"}`) {
+		t.Errorf("body = %s; callbacks.finish tidak terkirim", b)
 	}
 }

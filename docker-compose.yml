@@ -69,6 +69,7 @@ services:
       MIDTRANS_CLIENT_KEY: ${MIDTRANS_CLIENT_KEY:-}
       MIDTRANS_ENV: ${MIDTRANS_ENV:-sandbox}
       MIDTRANS_NOTIFICATION_URL: ${MIDTRANS_NOTIFICATION_URL:-}
+      MIDTRANS_FINISH_URL: ${MIDTRANS_FINISH_URL:-}
       MIDTRANS_TIMEOUT: ${MIDTRANS_TIMEOUT:-8s}
       # Compose = lingkungan dev/demo lokal: top-up simulasi aktif kecuali dimatikan di .env
       ENABLE_SIMULATED_TOPUP: ${ENABLE_SIMULATED_TOPUP:-true}

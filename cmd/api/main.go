@@ -89,6 +89,7 @@ func run() error {
 			ServerKey:       cfg.Midtrans.ServerKey,
 			Production:      cfg.Midtrans.IsProduction(),
 			NotificationURL: cfg.Midtrans.NotificationURL,
+			FinishURL:       cfg.Midtrans.FinishURL,
 			Timeout:         cfg.Midtrans.Timeout,
 		}),
 	})

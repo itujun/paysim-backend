@@ -143,6 +143,9 @@ type MidtransConfig struct {
 	// NotificationURL opsional: dikirim sebagai header X-Override-Notification per transaksi
 	// (dev via tunnel). Kosong → Midtrans memakai Notification URL di dashboard.
 	NotificationURL string `env:"MIDTRANS_NOTIFICATION_URL"`
+	// FinishURL opsional: halaman frontend tujuan setelah pembayaran di Snap (callbacks.finish).
+	// http diizinkan — yang membuka URL ini browser user, bukan server Midtrans.
+	FinishURL string `env:"MIDTRANS_FINISH_URL"`
 	// Timeout panggilan HTTP ke Midtrans. Wajib < HTTP_REQUEST_TIMEOUT agar error Midtrans
 	// masih sempat dipetakan ke response sebelum deadline request habis.
 	Timeout time.Duration `env:"MIDTRANS_TIMEOUT" envDefault:"8s"`
@@ -257,6 +260,11 @@ func (c MidtransConfig) validate(requestTimeout time.Duration) []error {
 	if c.NotificationURL != "" {
 		if u, err := url.Parse(c.NotificationURL); err != nil || u.Scheme != "https" || u.Host == "" {
 			errs = append(errs, errors.New("MIDTRANS_NOTIFICATION_URL harus URL absolut https:// (Midtrans tidak bisa menjangkau localhost)"))
+		}
+	}
+	if c.FinishURL != "" {
+		if u, err := url.Parse(c.FinishURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			errs = append(errs, errors.New("MIDTRANS_FINISH_URL harus URL absolut http(s)://"))
 		}
 	}
 	if c.Timeout <= 0 || c.Timeout >= requestTimeout {

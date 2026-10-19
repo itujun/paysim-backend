@@ -66,7 +66,7 @@ func TestLoad_Defaults(t *testing.T) {
 		rl.SimulatedTopup != (Rate{10, time.Minute}) {
 		t.Errorf("default rate limit tidak sesuai: %+v proxies=%v", rl, cfg.HTTP.TrustedProxies)
 	}
-	if m := cfg.Midtrans; m.Env != MidtransSandbox || m.IsProduction() || m.Timeout != 8*time.Second || m.NotificationURL != "" {
+	if m := cfg.Midtrans; m.Env != MidtransSandbox || m.IsProduction() || m.Timeout != 8*time.Second || m.NotificationURL != "" || m.FinishURL != "" {
 		t.Errorf("default midtrans tidak sesuai: %+v", m)
 	}
 }
@@ -77,12 +77,14 @@ func TestLoad_MidtransValid(t *testing.T) {
 	t.Setenv("MIDTRANS_SERVER_KEY", "Mid-server-prod")
 	t.Setenv("MIDTRANS_CLIENT_KEY", "Mid-client-prod")
 	t.Setenv("MIDTRANS_NOTIFICATION_URL", "https://abc.trycloudflare.com/api/webhooks/midtrans")
+	t.Setenv("MIDTRANS_FINISH_URL", "http://localhost:5173/user/topups/finish")
 
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if !cfg.Midtrans.IsProduction() || cfg.Midtrans.ClientKey != "Mid-client-prod" {
+	if !cfg.Midtrans.IsProduction() || cfg.Midtrans.ClientKey != "Mid-client-prod" ||
+		cfg.Midtrans.FinishURL != "http://localhost:5173/user/topups/finish" {
 		t.Errorf("midtrans tidak sesuai: %+v", cfg.Midtrans)
 	}
 }
@@ -110,6 +112,8 @@ func TestLoad_FailFast(t *testing.T) {
 		}},
 		{"midtrans notification url http", map[string]string{"MIDTRANS_NOTIFICATION_URL": "http://localhost:8080/api/webhooks/midtrans"}},
 		{"midtrans notification url relatif", map[string]string{"MIDTRANS_NOTIFICATION_URL": "/api/webhooks/midtrans"}},
+		{"midtrans finish url relatif", map[string]string{"MIDTRANS_FINISH_URL": "/user/topups/finish"}},
+		{"midtrans finish url skema lain", map[string]string{"MIDTRANS_FINISH_URL": "javascript:alert(1)"}},
 		{"midtrans timeout >= request timeout", map[string]string{"MIDTRANS_TIMEOUT": "10s"}},
 		{"midtrans timeout nol", map[string]string{"MIDTRANS_TIMEOUT": "0s"}},
 		{"idempotency processing ttl <= request timeout", map[string]string{"IDEMPOTENCY_PROCESSING_TTL": "10s"}},
