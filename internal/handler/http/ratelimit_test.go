@@ -17,7 +17,7 @@ import (
 )
 
 func uniformLimits(l domain.RateLimit) *RateLimits {
-	return &RateLimits{Register: l, Login: l, LoginEmail: l, Refresh: l, Logout: l, Transfer: l, Topup: l, SimulatedTopup: l, PaymentCreate: l, Checkout: l, WebhookSecret: l}
+	return &RateLimits{Register: l, Login: l, LoginEmail: l, Refresh: l, Logout: l, Transfer: l, Topup: l, SimulatedTopup: l, PaymentCreate: l, Checkout: l, WebhookSecret: l, Refund: l}
 }
 
 // policiesOf: nama policy dari header RateLimit-Policy (`"nama";q=..;w=..`), urut sesuai chain.

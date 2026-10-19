@@ -58,6 +58,10 @@ const (
 	CodePaymentAlreadyPaid = "PAYMENT_ALREADY_PAID" // 409: konflik state invoice
 	CodePaymentExpired     = "PAYMENT_EXPIRED"      // 422: aturan bisnis (lewat batas bayar)
 	CodeMerchantInactive   = "MERCHANT_INACTIVE"
+
+	// Refund.
+	CodePaymentAlreadyRefunded = "PAYMENT_ALREADY_REFUNDED" // 409: konflik state invoice
+	CodePaymentNotRefundable   = "PAYMENT_NOT_REFUNDABLE"   // 422: invoice belum dibayar
 )
 
 // StatusClientClosedRequest (499, konvensi nginx): client memutus koneksi sebelum

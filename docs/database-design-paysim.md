@@ -195,9 +195,13 @@ erDiagram
 | payment_request_id | UUID NOT NULL FK → payment_requests | |
 | merchant_id | UUID NOT NULL FK → merchants | denormalized untuk query tanpa join |
 | amount | NUMERIC(19,2) NOT NULL | MVP: selalu sama dengan amount payment (refund penuh, bukan partial) |
-| status | TEXT NOT NULL DEFAULT 'pending' | pending / succeeded / failed |
-| reason | TEXT | |
-| processed_at | TIMESTAMPTZ | |
+| status | TEXT NOT NULL | succeeded / failed — **tanpa pending** (refund sinkron dalam satu tx, T2.9) |
+| reason | TEXT | alasan merchant, 1–255 karakter (NULL = tanpa alasan) |
+| failure_code | TEXT | `insufficient_merchant_balance` / `wallet_balance_limit`; terisi ⇔ failed |
+| reference_id | UUID NOT NULL UNIQUE | UUIDv5 Idempotency-Key — backstop bila state Redis hilang |
+| processed_at | TIMESTAMPTZ NOT NULL | |
+
+*Refund penuh sekali, tiga lapis:* status invoice `refunded` (baris invoice dikunci), `uq_refunds_succeeded` (maks. satu refund sukses per invoice; refund gagal boleh berulang), UNIQUE ledger `(payment_request_id, type)`. Urutan lock = checkout: `payment_requests → wallets → merchants`.
 
 **`webhook_logs`** (pengiriman keluar: PaySim → merchant)
 
@@ -491,7 +495,7 @@ Mengikuti dependency foreign key, sesuai konvensi `golang-migrate`. Migrasi yang
 9. `000009_create_payment_requests` ✅ — T2.1, sekaligus `fk_transactions_payment_request`, `chk_transactions_payment_request` (entri payment/refund ⇔ menunjuk invoice), dan UNIQUE parsial `uq_transactions_payment_request_type` (maks. satu entri per invoice per tipe)
 10. `000010_add_merchants_webhook_secret` ✅ — T2.6, `merchants.webhook_secret_enc BYTEA` (nullable, terenkripsi AES-256-GCM)
 11. `000011_create_webhook_logs` — T2.7 (dikerjakan sebelum refund)
-12. `000012_create_refunds`
+12. `000012_create_refunds` ✅ — T2.9 (+ `uq_webhook_logs_payment_event` dipersempit ke `payment.succeeded`)
 
 ## 8. Langkah Selanjutnya
 

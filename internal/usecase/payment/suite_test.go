@@ -30,3 +30,5 @@ func memoryFixture(*testing.T) paymenttest.Fixture {
 }
 
 func TestCheckoutSuite_Memory(t *testing.T) { paymenttest.RunCheckoutSuite(t, memoryFixture) }
+
+func TestRefundSuite_Memory(t *testing.T) { paymenttest.RunRefundSuite(t, memoryFixture) }

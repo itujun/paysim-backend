@@ -48,6 +48,10 @@ MUTATIONS=(
 	"merchant-lock|db/queries/merchants.sql|s/\nFOR NO KEY UPDATE OF m;/;/|TestCheckoutSuite_Postgres/20_invoice"
 	# Outbox webhook (T2.7–T2.8): klaim tidak menunggu baris terkunci, lease menyembunyikan event,
 	# attempt_count = token percobaan, hasil basi tidak menimpa, hanya event jatuh tempo.
+	# Refund (T2.9–T2.11): backstop Idempotency-Key hanya menemukan refund dengan reference yang sama.
+	"refund-backstop-ref|db/queries/refunds.sql|s/WHERE reference_id = \\\$1;/WHERE reference_id = \\\$1 OR true;/|TestRefundSuite_Postgres"
+	# Lock invoice di refund: 20 refund serentak satu invoice → satu sukses (bukan 500 dari UNIQUE).
+	"payment-lock-refund|db/queries/payment_requests.sql|s/WHERE id = \\\$1 FOR NO KEY UPDATE;/WHERE id = \\\$1;/|TestRefundSuite_Postgres/20_refund"
 	"webhook-claim-skip-locked|db/queries/webhook_logs.sql|s/FOR NO KEY UPDATE SKIP LOCKED/FOR NO KEY UPDATE/|TestClaimDue_SkipsLockedRows_Postgres"
 	"webhook-claim-lease|db/queries/webhook_logs.sql|s/next_retry_at = \@lease_until::timestamptz/next_retry_at = LEAST(\@lease_until::timestamptz, \@now::timestamptz)/|TestWebhookRepoContract_Postgres/klaim"
 	"webhook-claim-attempt|db/queries/webhook_logs.sql|s/attempt_count = w\.attempt_count \+ 1/attempt_count = w.attempt_count/|TestWebhookRepoContract_Postgres"

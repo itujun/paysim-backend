@@ -18,6 +18,7 @@ import (
 	"github.com/itujun/paysim-backend/internal/repository/memory"
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
 	"github.com/itujun/paysim-backend/internal/usecase/payment"
+	"github.com/itujun/paysim-backend/internal/usecase/refund"
 	"github.com/itujun/paysim-backend/internal/usecase/wallet"
 	"github.com/itujun/paysim-backend/internal/usecase/webhook"
 	"github.com/itujun/paysim-backend/pkg/accesstoken"
@@ -104,6 +105,7 @@ func newTestAppWith(t *testing.T, opts appOptions) *testApp {
 			Wallet:         NewWalletHandler(walletSvc),
 			Payment:        NewPaymentHandler(paymentSvc, opts.publicURL),
 			Merchant:       NewMerchantHandler(webhookSvc),
+			Refund:         NewRefundHandler(refund.NewService(refund.Deps{Merchants: ledger.Merchants(), Tx: ledger})),
 			Merchants:      ledger.Merchants(),
 			Webhook:        NewWebhookHandler(walletSvc),
 			SimulatedTopup: opts.simulatedTopup,

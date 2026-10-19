@@ -135,3 +135,36 @@ func TestWebhookEnqueue_RequiresLockedMerchant(t *testing.T) {
 		t.Fatalf("err = %v; want errParentNotLocked", err)
 	}
 }
+
+// Lapis terakhir "refund penuh sekali" (cermin uq_refunds_succeeded): refund sukses kedua untuk
+// invoice yang sama ditolak walau usecase lupa memeriksa status; refund gagal boleh berulang.
+func TestRefundInsert_AtMostOneSucceededPerInvoice(t *testing.T) {
+	l, m, p, _ := seedInvoice(t)
+	insert := func(failure *domain.RefundFailureCode) error {
+		return l.WithinTx(context.Background(), func(ctx context.Context, r domain.Repos) error {
+			if _, err := r.Payments.LockByID(ctx, p.ID); err != nil {
+				return err
+			}
+			if _, err := r.Merchants.LockByID(ctx, m.ID); err != nil {
+				return err
+			}
+			f, err := domain.NewRefund(p, "", uuid.Must(uuid.NewV7()), failure, time.Now())
+			if err != nil {
+				return err
+			}
+			return r.Refunds.Insert(ctx, f)
+		})
+	}
+	code := domain.RefundInsufficientMerchantBalance
+	for range 2 {
+		if err := insert(&code); err != nil {
+			t.Fatalf("refund gagal berulang ditolak: %v", err)
+		}
+	}
+	if err := insert(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert(nil); !errors.Is(err, errRefundUnique) {
+		t.Fatalf("refund sukses kedua: err = %v; want errRefundUnique", err)
+	}
+}

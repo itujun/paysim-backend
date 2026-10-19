@@ -14,23 +14,25 @@ import (
 	"github.com/itujun/paysim-backend/internal/usecase/payment/paymenttest"
 )
 
-func TestCheckoutSuite_Postgres(t *testing.T) {
-	paymenttest.RunCheckoutSuite(t, func(t *testing.T) paymenttest.Fixture {
-		return paymenttest.Fixture{
-			Wallet: pgFixture(t),
-			Payment: repotest.PaymentFixture{
-				Users:     postgres.NewUserRepository(pool),
-				Merchants: postgres.NewMerchantRepository(pool),
-				Payments:  postgres.NewPaymentRequestRepository(pool),
-			},
-			MerchantLedger: func(t *testing.T, id uuid.UUID) []domain.Transaction {
-				return entriesWhere(t, `merchant_id = $1`, id)
-			},
-			EntriesOfPayment: func(t *testing.T, id uuid.UUID) []domain.Transaction {
-				return entriesWhere(t, `payment_request_id = $1`, id)
-			},
-		}
-	})
+func TestCheckoutSuite_Postgres(t *testing.T) { paymenttest.RunCheckoutSuite(t, pgPaymentFixture) }
+
+func TestRefundSuite_Postgres(t *testing.T) { paymenttest.RunRefundSuite(t, pgPaymentFixture) }
+
+func pgPaymentFixture(t *testing.T) paymenttest.Fixture {
+	return paymenttest.Fixture{
+		Wallet: pgFixture(t),
+		Payment: repotest.PaymentFixture{
+			Users:     postgres.NewUserRepository(pool),
+			Merchants: postgres.NewMerchantRepository(pool),
+			Payments:  postgres.NewPaymentRequestRepository(pool),
+		},
+		MerchantLedger: func(t *testing.T, id uuid.UUID) []domain.Transaction {
+			return entriesWhere(t, `merchant_id = $1`, id)
+		},
+		EntriesOfPayment: func(t *testing.T, id uuid.UUID) []domain.Transaction {
+			return entriesWhere(t, `payment_request_id = $1`, id)
+		},
+	}
 }
 
 // entriesWhere: entri ledger (tipe, nominal, saldo) dengan kondisi cond, urut created_at, id.

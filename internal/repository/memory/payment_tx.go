@@ -192,3 +192,12 @@ func (l *Ledger) EntriesOfMerchant(merchantID uuid.UUID) []domain.Transaction {
 		return t.MerchantID == nil || *t.MerchantID != merchantID
 	})
 }
+
+// SetWalletBalance: helper test (setara UPDATE manual), mis. saldo wallet dekat MaxMoney.
+func (l *Ledger) SetWalletBalance(walletID uuid.UUID, b domain.Money) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	w := l.wallets[walletID]
+	w.Balance = b
+	l.wallets[walletID] = w
+}

@@ -24,6 +24,7 @@ import (
 	"github.com/itujun/paysim-backend/internal/repository/redis"
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
 	"github.com/itujun/paysim-backend/internal/usecase/payment"
+	"github.com/itujun/paysim-backend/internal/usecase/refund"
 	"github.com/itujun/paysim-backend/internal/usecase/wallet"
 	"github.com/itujun/paysim-backend/internal/usecase/webhook"
 	"github.com/itujun/paysim-backend/internal/worker"
@@ -115,6 +116,7 @@ func run() error {
 		Tx:        postgres.NewTxManager(pool),
 	}, payment.Config{RequireHTTPSCallback: cfg.App.IsProduction()})
 
+	refundSvc := refund.NewService(refund.Deps{Merchants: merchants, Tx: postgres.NewTxManager(pool), Notifier: webhookSignal})
 	webhookSvc := webhook.NewService(webhook.Deps{Merchants: merchants, Settings: merchants, Secrets: secrets})
 
 	if cfg.App.IsProduction() {
@@ -131,6 +133,7 @@ func run() error {
 		Wallet:         httphandler.NewWalletHandler(walletSvc),
 		Payment:        httphandler.NewPaymentHandler(paymentSvc, cfg.App.PublicURL),
 		Merchant:       httphandler.NewMerchantHandler(webhookSvc),
+		Refund:         httphandler.NewRefundHandler(refundSvc),
 		Merchants:      merchants,
 		Webhook:        httphandler.NewWebhookHandler(walletSvc),
 		SimulatedTopup: cfg.Features.SimulatedTopup,
@@ -160,6 +163,7 @@ func run() error {
 			PaymentCreate:  domain.RateLimit(cfg.RateLimit.PaymentCreate),
 			Checkout:       domain.RateLimit(cfg.RateLimit.Checkout),
 			WebhookSecret:  domain.RateLimit(cfg.RateLimit.WebhookSecret),
+			Refund:         domain.RateLimit(cfg.RateLimit.Refund),
 		},
 	})
 

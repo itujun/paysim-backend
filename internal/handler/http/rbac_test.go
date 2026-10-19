@@ -94,6 +94,9 @@ var routePolicy = map[string]access{
 	"GET /api/payments/:id":                    userOnly.exemptLimit("baca, halaman checkout"),
 	"POST /api/payments/:id/pay":               userOnly.limited(rlCheckout),
 	"POST /api/merchant/webhook-secret/rotate": merchantOnly.limited(rlWebhookSecret),
+	// Refund: dua pintu, satu jatah per merchant.
+	"POST /api/payments/:id/refund":          merchantKey.limited(rlRefund),
+	"POST /api/merchant/payments/:id/refund": merchantOnly.limited(rlRefund),
 }
 
 func registeredRoutes(t *testing.T, h http.Handler) []string {
