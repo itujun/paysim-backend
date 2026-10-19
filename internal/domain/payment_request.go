@@ -144,7 +144,11 @@ func (p *PaymentRequest) Expire(now time.Time) (changed bool) {
 }
 
 // MarkRefunded: paid → refunded (refund penuh, sekali). PaidAt & PaidByUserID dipertahankan.
+// Sudah refunded → ErrPaymentAlreadyRefunded (409); belum dibayar → ErrPaymentNotRefundable (422).
 func (p *PaymentRequest) MarkRefunded(now time.Time) error {
+	if p.Status == PaymentRefunded {
+		return ErrPaymentAlreadyRefunded
+	}
 	if p.Status != PaymentPaid {
 		return fmt.Errorf("%w: status %s", ErrPaymentNotRefundable, p.Status)
 	}

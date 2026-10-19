@@ -34,6 +34,7 @@ type Ledger struct {
 	merchants map[uuid.UUID]domain.Merchant
 	payments  map[uuid.UUID]domain.PaymentRequest
 	webhooks  map[uuid.UUID]domain.WebhookLog // outbox webhook_logs
+	refunds   map[uuid.UUID]domain.Refund
 }
 
 var (
@@ -51,7 +52,7 @@ func NewLedger() *Ledger {
 	return &Ledger{
 		wallets: map[uuid.UUID]domain.Wallet{}, topups: map[uuid.UUID]domain.Topup{},
 		merchants: map[uuid.UUID]domain.Merchant{}, payments: map[uuid.UUID]domain.PaymentRequest{},
-		webhooks: map[uuid.UUID]domain.WebhookLog{},
+		webhooks: map[uuid.UUID]domain.WebhookLog{}, refunds: map[uuid.UUID]domain.Refund{},
 	}
 }
 
@@ -64,6 +65,7 @@ func (l *Ledger) WithinTx(ctx context.Context, fn func(ctx context.Context, r do
 
 	snapWallets, snapEntries, snapTopups := maps.Clone(l.wallets), len(l.entries), maps.Clone(l.topups)
 	snapMerchants, snapPayments, snapWebhooks := maps.Clone(l.merchants), maps.Clone(l.payments), maps.Clone(l.webhooks)
+	snapRefunds := maps.Clone(l.refunds)
 	s := &txScope{l: l}
 	committed := false
 	// defer (bukan cek setelah fn) agar panic di fn juga me-rollback; panic tetap diteruskan.
@@ -71,12 +73,12 @@ func (l *Ledger) WithinTx(ctx context.Context, fn func(ctx context.Context, r do
 		s.closed.Store(true)
 		if !committed {
 			l.wallets, l.entries, l.topups = snapWallets, l.entries[:snapEntries], snapTopups
-			l.merchants, l.payments, l.webhooks = snapMerchants, snapPayments, snapWebhooks
+			l.merchants, l.payments, l.webhooks, l.refunds = snapMerchants, snapPayments, snapWebhooks, snapRefunds
 		}
 	}()
 
 	if err := fn(ctx, domain.Repos{Wallets: s, Transactions: s, Topups: s, Payments: paymentScope{s}, Merchants: merchantScope{s},
-		Webhooks: webhookScope{s}}); err != nil {
+		Webhooks: webhookScope{s}, Refunds: refundScope{s}}); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil { // setara COMMIT pgx yang gagal karena ctx batal

@@ -47,6 +47,19 @@ type RefreshToken struct {
 	CreatedAt time.Time
 }
 
+type Refund struct {
+	ID               uuid.UUID
+	PaymentRequestID uuid.UUID
+	MerchantID       uuid.UUID
+	Amount           pgtype.Numeric
+	Status           string
+	Reason           pgtype.Text
+	FailureCode      pgtype.Text
+	ReferenceID      uuid.UUID
+	ProcessedAt      time.Time
+	CreatedAt        time.Time
+}
+
 type Topup struct {
 	ID          uuid.UUID
 	WalletID    uuid.UUID

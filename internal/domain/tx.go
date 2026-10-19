@@ -11,6 +11,7 @@ type Repos struct {
 	Payments     PaymentRequestTxRepository
 	Merchants    MerchantTxRepository
 	Webhooks     WebhookTxRepository
+	Refunds      RefundTxRepository
 }
 
 // TxManager menjalankan fn di dalam satu transaksi DB: COMMIT jika fn mengembalikan nil,

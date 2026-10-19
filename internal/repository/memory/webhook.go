@@ -44,8 +44,10 @@ func (w webhookScope) Enqueue(_ context.Context, log domain.WebhookLog) error {
 		if _, ok := s.l.payments[*log.PaymentRequestID]; !ok {
 			return errWebhookFK
 		}
+		// uq_webhook_logs_payment_event (000012): unik hanya untuk payment.succeeded.
 		for _, x := range s.l.webhooks {
-			if x.PaymentRequestID != nil && *x.PaymentRequestID == *log.PaymentRequestID && x.EventType == log.EventType {
+			if log.EventType == domain.WebhookPaymentSucceeded && x.PaymentRequestID != nil &&
+				*x.PaymentRequestID == *log.PaymentRequestID && x.EventType == log.EventType {
 				return errWebhookUnique
 			}
 		}

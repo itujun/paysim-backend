@@ -248,7 +248,11 @@ func TestPaymentRequest_MarkRefunded(t *testing.T) {
 		t.Fatalf("refund harus mempertahankan pembayar & waktu bayar: %+v", p)
 	}
 	// Refund penuh hanya sekali; invoice yang belum dibayar tidak bisa di-refund.
-	for _, s := range []PaymentStatus{PaymentRefunded, PaymentPending, PaymentExpired} {
+	q := p
+	if err := q.MarkRefunded(payNow); !errors.Is(err, ErrPaymentAlreadyRefunded) || q.Status != PaymentRefunded {
+		t.Errorf("refund kedua: err = %v", err)
+	}
+	for _, s := range []PaymentStatus{PaymentPending, PaymentExpired} {
 		q := p
 		q.Status = s
 		if err := q.MarkRefunded(payNow); !errors.Is(err, ErrPaymentNotRefundable) || q.Status != s {

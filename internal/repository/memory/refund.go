@@ -1,0 +1,80 @@
+package memory
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+
+	"github.com/itujun/paysim-backend/internal/domain"
+)
+
+var (
+	errRefundCheck  = errors.New("memory: melanggar CHECK refunds")
+	errRefundFK     = errors.New("memory: melanggar FK refunds")
+	errRefundUnique = errors.New("memory: melanggar UNIQUE refunds (reference_id / satu sukses per invoice)")
+)
+
+// refundScope: tabel refunds milik satu WithinTx. Meniru constraint 000012 + guard "invoice &
+// merchant dikunci tx ini" (kunci induk sebelum INSERT anak ber-FK).
+type refundScope struct{ s *txScope }
+
+var _ domain.RefundTxRepository = refundScope{}
+
+func (r refundScope) Insert(_ context.Context, f domain.Refund) error {
+	s := r.s
+	if s.closed.Load() {
+		return errTxClosed
+	}
+	switch {
+	case f.Amount <= 0, !slices.Contains(domain.RefundStatuses(), f.Status), f.ReferenceID == uuid.Nil,
+		(f.Status == domain.RefundFailed) != (f.FailureCode != nil),
+		f.Reason != nil && (*f.Reason == "" || utf8.RuneCountInString(*f.Reason) > domain.MaxRefundReasonLen):
+		return fmt.Errorf("%w: %+v", errRefundCheck, f)
+	}
+	if _, ok := s.l.payments[f.PaymentRequestID]; !ok {
+		return errRefundFK
+	}
+	if _, ok := s.l.merchants[f.MerchantID]; !ok {
+		return errRefundFK
+	}
+	if !s.lockedPayments[f.PaymentRequestID] || !s.lockedMerchants[f.MerchantID] {
+		return fmt.Errorf("%w: refund %s", errParentNotLocked, f.ID)
+	}
+	for _, x := range s.l.refunds {
+		if x.ReferenceID == f.ReferenceID || x.ID == f.ID ||
+			(f.Status == domain.RefundSucceeded && x.Status == domain.RefundSucceeded && x.PaymentRequestID == f.PaymentRequestID) {
+			return errRefundUnique
+		}
+	}
+	s.l.refunds[f.ID] = f
+	return nil
+}
+
+func (r refundScope) FindByReference(_ context.Context, ref uuid.UUID) (domain.Refund, error) {
+	if r.s.closed.Load() {
+		return domain.Refund{}, errTxClosed
+	}
+	for _, x := range r.s.l.refunds {
+		if x.ReferenceID == ref {
+			return x, nil
+		}
+	}
+	return domain.Refund{}, fmt.Errorf("memory: refund reference %s: %w", ref, domain.ErrNotFound)
+}
+
+// RefundsOf: helper test — refund milik invoice (urutan bebas).
+func (l *Ledger) RefundsOf(paymentRequestID uuid.UUID) []domain.Refund {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []domain.Refund
+	for _, x := range l.refunds {
+		if x.PaymentRequestID == paymentRequestID {
+			out = append(out, x)
+		}
+	}
+	return out
+}
