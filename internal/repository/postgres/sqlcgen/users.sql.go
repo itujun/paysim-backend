@@ -7,8 +7,10 @@ package sqlcgen
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createUser = `-- name: CreateUser :one
@@ -63,6 +65,107 @@ SELECT id, email, password_hash, role, is_active, created_at, updated_at FROM us
 
 func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 	row := q.db.QueryRow(ctx, getUserByID, id)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.PasswordHash,
+		&i.Role,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const listAccounts = `-- name: ListAccounts :many
+SELECT u.id, u.email, u.role, u.is_active, u.created_at, u.updated_at,
+    w.id AS wallet_id, w.balance AS wallet_balance,
+    m.id AS merchant_id, m.business_name AS merchant_business_name, m.balance AS merchant_balance
+FROM users u
+LEFT JOIN wallets w ON w.user_id = u.id
+LEFT JOIN merchants m ON m.user_id = u.id
+WHERE ($1::text IS NULL OR u.role = $1)
+  AND ($2::text = '' OR u.email LIKE $2 ESCAPE '\')
+  AND ($3::timestamptz IS NULL OR (u.created_at, u.id) < ($3, $4::uuid))
+ORDER BY u.created_at DESC, u.id DESC
+LIMIT $5
+`
+
+type ListAccountsParams struct {
+	Role         pgtype.Text
+	EmailPattern string
+	CursorAt     *time.Time
+	CursorID     uuid.UUID
+	RowLimit     int32
+}
+
+type ListAccountsRow struct {
+	ID                   uuid.UUID
+	Email                string
+	Role                 string
+	IsActive             bool
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	WalletID             *uuid.UUID
+	WalletBalance        pgtype.Numeric
+	MerchantID           *uuid.UUID
+	MerchantBusinessName pgtype.Text
+	MerchantBalance      pgtype.Numeric
+}
+
+// Panel admin (US5.5): akun + pasangan 1:1 (wallet / merchant), terbaru dulu, keyset (created_at, id).
+// email_pattern = pola LIKE yang sudah di-escape usecase/repository (” = tanpa filter).
+func (q *Queries) ListAccounts(ctx context.Context, arg ListAccountsParams) ([]ListAccountsRow, error) {
+	rows, err := q.db.Query(ctx, listAccounts,
+		arg.Role,
+		arg.EmailPattern,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAccountsRow{}
+	for rows.Next() {
+		var i ListAccountsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.Role,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.WalletID,
+			&i.WalletBalance,
+			&i.MerchantID,
+			&i.MerchantBusinessName,
+			&i.MerchantBalance,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setUserActive = `-- name: SetUserActive :one
+UPDATE users SET is_active = $2, updated_at = now() WHERE id = $1 RETURNING id, email, password_hash, role, is_active, created_at, updated_at
+`
+
+type SetUserActiveParams struct {
+	ID       uuid.UUID
+	IsActive bool
+}
+
+// Dipanggil setelah LockUserByID di tx yang sama (users → refresh_tokens).
+func (q *Queries) SetUserActive(ctx context.Context, arg SetUserActiveParams) (User, error) {
+	row := q.db.QueryRow(ctx, setUserActive, arg.ID, arg.IsActive)
 	var i User
 	err := row.Scan(
 		&i.ID,

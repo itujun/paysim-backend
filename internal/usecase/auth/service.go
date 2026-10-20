@@ -32,6 +32,8 @@ type Deps struct {
 	Tokens        TokenIssuer
 	// Secrets mengenkripsi secret webhook merchant saat register (pkg/secretbox).
 	Secrets domain.SecretCipher
+	// Admins: pembuatan akun admin (hanya CLI cmd/admin — tidak ada endpoint publik).
+	Admins domain.AccountRepository
 }
 
 type Config struct {
@@ -46,6 +48,7 @@ type Service struct {
 	hasher        PasswordHasher
 	tokens        TokenIssuer
 	secrets       domain.SecretCipher
+	admins        domain.AccountRepository
 	cfg           Config
 	now           func() time.Time // diganti di test
 
@@ -66,6 +69,7 @@ func NewService(d Deps, cfg Config) (*Service, error) {
 		hasher:        d.Hasher,
 		tokens:        d.Tokens,
 		secrets:       d.Secrets,
+		admins:        d.Admins,
 		cfg:           cfg,
 		now:           time.Now,
 		dummyHash:     dummy,

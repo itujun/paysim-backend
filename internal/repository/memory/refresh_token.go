@@ -22,7 +22,13 @@ type RefreshTokenRepository struct {
 var _ domain.RefreshTokenRepository = (*RefreshTokenRepository)(nil)
 
 func NewRefreshTokenRepository(users *UserRepository) *RefreshTokenRepository {
-	return &RefreshTokenRepository{users: users}
+	r := &RefreshTokenRepository{users: users}
+	users.mu.Lock()
+	users.onDeactivate = append(users.onDeactivate, func(id uuid.UUID) {
+		_ = r.RevokeAllForUser(context.Background(), id)
+	})
+	users.mu.Unlock()
+	return r
 }
 
 func (r *RefreshTokenRepository) Create(_ context.Context, t *domain.RefreshToken) error {

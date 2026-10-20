@@ -97,3 +97,10 @@ func TestLedger_WebhookContract(t *testing.T) {
 		}
 	})
 }
+
+func TestUserRepository_AccountContract(t *testing.T) {
+	repotest.RunAccountRepoContract(t, func(*testing.T) repotest.AccountFixture {
+		users := memory.NewUserRepository(memory.NewLedger())
+		return repotest.AccountFixture{Users: users, Accounts: users, RefreshTokens: memory.NewRefreshTokenRepository(users)}
+	})
+}

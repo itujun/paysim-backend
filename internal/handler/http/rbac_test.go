@@ -60,6 +60,7 @@ var (
 	userOnly      = access{roles: []domain.Role{domain.RoleUser}}
 	merchantOnly  = access{roles: []domain.Role{domain.RoleMerchant}}
 	merchantKey   = access{apiKey: true}
+	adminOnly     = access{roles: []domain.Role{domain.RoleAdmin}}
 )
 
 // routePolicy adalah KONTRAK hak akses seluruh API. Setiap route yang terdaftar di router
@@ -99,6 +100,9 @@ var routePolicy = map[string]access{
 	// Refund: dua pintu, satu jatah per merchant.
 	"POST /api/payments/:id/refund":          merchantKey.limited(rlRefund),
 	"POST /api/merchant/payments/:id/refund": merchantOnly.limited(rlRefund),
+	// Panel admin.
+	"GET /api/admin/users":              adminOnly.exemptLimit("baca, panel admin"),
+	"PATCH /api/admin/users/:id/status": adminOnly.limited(rlAdminWrite),
 }
 
 func registeredRoutes(t *testing.T, h http.Handler) []string {

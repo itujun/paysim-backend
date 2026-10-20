@@ -62,6 +62,10 @@ const (
 	// Refund.
 	CodePaymentAlreadyRefunded = "PAYMENT_ALREADY_REFUNDED" // 409: konflik state invoice
 	CodePaymentNotRefundable   = "PAYMENT_NOT_REFUNDABLE"   // 422: invoice belum dibayar
+
+	// Admin.
+	CodeUserNotFound          = "USER_NOT_FOUND"
+	CodeAdminAccountProtected = "ADMIN_ACCOUNT_PROTECTED"
 )
 
 // StatusClientClosedRequest (499, konvensi nginx): client memutus koneksi sebelum

@@ -22,6 +22,7 @@ import (
 	"github.com/itujun/paysim-backend/internal/repository/memory"
 	"github.com/itujun/paysim-backend/internal/repository/postgres"
 	"github.com/itujun/paysim-backend/internal/repository/redis"
+	"github.com/itujun/paysim-backend/internal/usecase/admin"
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
 	"github.com/itujun/paysim-backend/internal/usecase/payment"
 	"github.com/itujun/paysim-backend/internal/usecase/refund"
@@ -129,11 +130,14 @@ func run() error {
 			"postgres": pool,
 			"redis":    rdb,
 		}),
-		Auth:           httphandler.NewAuthHandler(authSvc, httphandler.CookieConfig{Secure: cfg.App.SecureCookies()}),
-		Wallet:         httphandler.NewWalletHandler(walletSvc),
-		Payment:        httphandler.NewPaymentHandler(paymentSvc, cfg.App.PublicURL),
-		Merchant:       httphandler.NewMerchantHandler(webhookSvc),
-		Refund:         httphandler.NewRefundHandler(refundSvc),
+		Auth:     httphandler.NewAuthHandler(authSvc, httphandler.CookieConfig{Secure: cfg.App.SecureCookies()}),
+		Wallet:   httphandler.NewWalletHandler(walletSvc),
+		Payment:  httphandler.NewPaymentHandler(paymentSvc, cfg.App.PublicURL),
+		Merchant: httphandler.NewMerchantHandler(webhookSvc),
+		Refund:   httphandler.NewRefundHandler(refundSvc),
+		Admin: httphandler.NewAdminHandler(admin.NewService(admin.Deps{
+			Users: postgres.NewUserRepository(pool), Accounts: postgres.NewUserRepository(pool),
+		}), log),
 		Merchants:      merchants,
 		Webhook:        httphandler.NewWebhookHandler(walletSvc),
 		SimulatedTopup: cfg.Features.SimulatedTopup,
@@ -164,6 +168,7 @@ func run() error {
 			Checkout:       domain.RateLimit(cfg.RateLimit.Checkout),
 			WebhookSecret:  domain.RateLimit(cfg.RateLimit.WebhookSecret),
 			Refund:         domain.RateLimit(cfg.RateLimit.Refund),
+			AdminWrite:     domain.RateLimit(cfg.RateLimit.AdminWrite),
 		},
 	})
 

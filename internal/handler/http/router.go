@@ -22,6 +22,7 @@ type RouterDeps struct {
 	Payment        *PaymentHandler
 	Merchant       *MerchantHandler
 	Refund         *RefundHandler
+	Admin          *AdminHandler
 	Webhook        *WebhookHandler
 	// SimulatedTopup: daftarkan POST /api/wallet/topup/simulated (ENABLE_SIMULATED_TOPUP).
 	// false → route tidak ada sama sekali (404 natural), bukan handler yang menolak.
@@ -41,7 +42,7 @@ type RouterDeps struct {
 
 // RateLimits: batas per endpoint sensitif (config.RateLimitConfig).
 type RateLimits struct {
-	Register, Login, LoginEmail, Refresh, Logout, Transfer, Topup, SimulatedTopup, PaymentCreate, Checkout, WebhookSecret, Refund domain.RateLimit
+	Register, Login, LoginEmail, Refresh, Logout, Transfer, Topup, SimulatedTopup, PaymentCreate, Checkout, WebhookSecret, Refund, AdminWrite domain.RateLimit
 }
 
 // Nama policy rate limit: bagian key Redis (ratelimit:{nama}:{subjek}) & header RateLimit-Policy.
@@ -59,6 +60,7 @@ const (
 	rlCheckout       = "payment.checkout"
 	rlWebhookSecret  = "merchant.webhook_secret" // rotasi secret: jarang, dibatasi ketat
 	rlRefund         = "refund.create"           // per merchant, berbagi antara API key & dashboard
+	rlAdminWrite     = "admin.write"             // per admin: aksi tulis panel admin
 )
 
 // Nama endpoint di key Idempotency (idempotency:{user_id}:{endpoint}:{key}) — bagian dari
@@ -201,6 +203,14 @@ func NewRouter(d RouterDeps) *gin.Engine {
 		merchantGroup.POST("/payments/:id/refund", createRefund...)
 		merchantGroup.POST("/webhook-secret/rotate", byUser(rlWebhookSecret, d.RateLimits.WebhookSecret),
 			d.Merchant.RotateWebhookSecret)
+	}
+
+	// Panel admin (US5.1/5.2/5.5): hanya role admin. Baca tanpa rate limit; tulis dibatasi per admin.
+	adminGroup := authed.Group("/admin", middleware.RequireRole(domain.RoleAdmin))
+	{
+		adminWrite := byUser(rlAdminWrite, d.RateLimits.AdminWrite)
+		adminGroup.GET("/users", d.Admin.ListAccounts)
+		adminGroup.PATCH("/users/:id/status", adminWrite, d.Admin.SetUserStatus)
 	}
 
 	return r

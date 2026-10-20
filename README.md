@@ -40,6 +40,16 @@ docker exec -it paysim-redis redis-cli
 docker logs -f paysim-api
 ```
 
+## Akun Admin
+
+Tidak ada endpoint register admin (sengaja) — akun operator dibuat oleh yang punya akses ke server/DB lewat CLI. Password dibaca dari stdin agar tidak muncul di argumen proses / riwayat shell; aturan email & password sama dengan register biasa (Argon2id).
+
+```bash
+printf '%s\n' 'PasswordKuat123' | go run ./cmd/admin -email admin@paysim.id
+```
+
+Admin bisa menonaktifkan akun user/merchant (`PATCH /api/admin/users/:id/status`) — semua sesinya langsung dicabut; akun admin tidak bisa diubah lewat panel.
+
 ## Perintah
 
 Jalankan `make help` untuk daftar lengkap.

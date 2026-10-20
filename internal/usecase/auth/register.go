@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/itujun/paysim-backend/internal/domain"
@@ -80,4 +81,25 @@ func (s *Service) RegisterMerchant(ctx context.Context, in RegisterMerchantInput
 		return nil, err
 	}
 	return &RegisterMerchantResult{User: u, Merchant: m, APIKey: apiKey, WebhookSecret: secret}, nil
+}
+
+// RegisterAdmin membuat akun admin (dipanggil CLI cmd/admin, tidak ada route HTTP). Aturan
+// email & password sama dengan register biasa; password di-hash Argon2id.
+func (s *Service) RegisterAdmin(ctx context.Context, email, password string) (*domain.User, error) {
+	if s.admins == nil {
+		return nil, errors.New("auth: AccountRepository tidak dipasang")
+	}
+	email = domain.NormalizeEmail(email)
+	if err := firstError(validateEmail(email), validatePassword(password)); err != nil {
+		return nil, err
+	}
+	hash, err := s.hasher.Hash(ctx, password)
+	if err != nil {
+		return nil, err
+	}
+	u := &domain.User{Email: email, PasswordHash: hash, Role: domain.RoleAdmin}
+	if err := s.admins.CreateAdmin(ctx, u); err != nil {
+		return nil, err
+	}
+	return u, nil
 }

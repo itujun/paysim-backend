@@ -264,3 +264,25 @@ func TestRegister_ContextCanceledStopsBeforeSaving(t *testing.T) {
 		t.Fatal("tidak boleh ada user tersimpan")
 	}
 }
+
+func TestRegisterAdmin(t *testing.T) {
+	e := newEnv(t, Config{})
+	admins := memory.NewUserRepository(memory.NewLedger())
+	e.svc.admins = admins
+	u, err := e.svc.RegisterAdmin(context.Background(), "  Ops@PaySim.ID ", "rahasia123")
+	if err != nil || u.Role != domain.RoleAdmin || u.Email != "ops@paysim.id" || u.PasswordHash == "" || u.PasswordHash == "rahasia123" {
+		t.Fatalf("admin = %+v err %v", u, err)
+	}
+	if _, err := e.svc.RegisterAdmin(context.Background(), "ops@paysim.id", "rahasia123"); !errors.Is(err, domain.ErrEmailAlreadyExists) {
+		t.Errorf("duplikat: %v", err)
+	}
+	for _, pw := range []string{"pendek1", "tanpaangka"} {
+		if _, err := e.svc.RegisterAdmin(context.Background(), "x@paysim.id", pw); !errors.Is(err, domain.ErrValidation) {
+			t.Errorf("password %q: %v", pw, err)
+		}
+	}
+	e.svc.admins = nil
+	if _, err := e.svc.RegisterAdmin(context.Background(), "y@paysim.id", "rahasia123"); err == nil {
+		t.Error("tanpa repo admin: err = nil")
+	}
+}

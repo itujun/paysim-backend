@@ -20,6 +20,8 @@ type UserRepository struct {
 	mu     sync.Mutex
 	users  map[uuid.UUID]domain.User
 	ledger *Ledger
+	// onDeactivate: dipasang RefreshTokenRepository — SetActive(false) mencabut semua sesi user.
+	onDeactivate []func(userID uuid.UUID)
 }
 
 var _ domain.UserRepository = (*UserRepository)(nil)
