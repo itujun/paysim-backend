@@ -79,6 +79,13 @@ MUTATIONS=(
 	"refund-list-tanpa-merchant|db/queries/refunds.sql|s/OR r\\.merchant_id = sqlc\\.narg\\(merchant_id\\)\\)/OR true OR r.merchant_id = sqlc.narg(merchant_id))/|TestRefundListContract_Postgres"
 	"refund-list-cursor-inklusif|db/queries/refunds.sql|s/\\(r\\.processed_at, r\\.id\\) < \\(/(r.processed_at, r.id) <= (/|TestRefundListContract_Postgres"
 	"refund-list-status|db/queries/refunds.sql|s/OR r\\.status = sqlc\\.narg\\(status\\)\\)/OR true OR r.status = sqlc.narg(status))/|TestRefundListContract_Postgres"
+	# T4.1: transisi top-up di luar tx hanya dari pending (timeout Snap terlambat tidak boleh
+	# menggagalkan top-up yang sudah dikredit); filter riwayat wallet dievaluasi di SQL.
+	"topup-mark-failed-status|db/queries/topups.sql|s/WHERE id = \\\$1 AND status = 'pending';/WHERE id = \\\$1;/|TestWalletRepoContract_Postgres/AttachPayment"
+	"topup-attach-status|db/queries/topups.sql|s/WHERE id = \@id AND status = 'pending';/WHERE id = \@id;/|TestWalletRepoContract_Postgres/AttachPayment"
+	"history-type-diabaikan|db/queries/transactions.sql|s/OR t\\.type = ANY\\(\@types::text\\[\\]\\)\\)/OR true OR t.type = ANY(\@types::text[]))/|TestHistory_Postgres/filter_type"
+	"history-from-eksklusif|db/queries/transactions.sql|s/t\\.created_at >= sqlc\\.narg\\(from_time\\)/t.created_at > sqlc.narg(from_time)/|TestHistory_Postgres/filter_type"
+	"history-to-inklusif|db/queries/transactions.sql|s/t\\.created_at < sqlc\\.narg\\(to_time\\)/t.created_at <= sqlc.narg(to_time)/|TestHistory_Postgres/filter_type"
 	# EKUIVALEN: ESCAPE '\' = escape default LIKE di Postgres; dipertahankan agar eksplisit (repo
 	# meng-escape %, _ dan \ dengan backslash — dikunci contract "wildcard dicocokkan apa adanya").
 	"account-like-escape|db/queries/users.sql|s/ LIKE \@email_pattern ESCAPE '\\\\'/ LIKE \@email_pattern/|TestAccountRepoContract_Postgres/ListAccounts|equiv"

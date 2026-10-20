@@ -35,6 +35,15 @@ type Ledger struct {
 	payments  map[uuid.UUID]domain.PaymentRequest
 	webhooks  map[uuid.UUID]domain.WebhookLog // outbox webhook_logs
 	refunds   map[uuid.UUID]domain.Refund
+	fault     fault // dipegang mu, sama dengan data
+}
+
+// fault: panggilan repo ke-at (termasuk COMMIT; 1-based, dihitung sejak FailCall, lintas tx) di dalam tx gagal
+// dengan err — sekali saja. at = 0 → mati.
+type fault struct {
+	at, calls int
+	err       error
+	fired     bool
 }
 
 var (
@@ -82,6 +91,11 @@ func (l *Ledger) WithinTx(ctx context.Context, fn func(ctx context.Context, r do
 		return err
 	}
 	if err := ctx.Err(); err != nil { // setara COMMIT pgx yang gagal karena ctx batal
+		return fmt.Errorf("memory: commit tx: %w", err)
+	}
+	// COMMIT juga satu langkah yang bisa gagal (koneksi putus): tanpa ini langkah terakhir fn
+	// (mis. Enqueue outbox) tidak pernah diuji ikut rollback.
+	if err := s.enter(); err != nil {
 		return fmt.Errorf("memory: commit tx: %w", err)
 	}
 	committed = true
@@ -180,6 +194,64 @@ const (
 	rankMerchant
 )
 
+// enter dipanggil di awal setiap method Repos tx: tx yang sudah selesai → errTxClosed, lalu
+// fault yang dijadwalkan FailCall. Satu titik masuk → method baru otomatis ikut terjangkau fault.
+func (s *txScope) enter() error {
+	if s.closed.Load() {
+		return errTxClosed
+	}
+	f := &s.l.fault
+	if f.at == 0 || f.fired {
+		return nil
+	}
+	f.calls++
+	if f.calls == f.at {
+		f.fired = true
+		return f.err
+	}
+	return nil
+}
+
+// FailCall menjadwalkan panggilan repo ke-n di dalam tx (COMMIT ikut dihitung sebagai satu langkah) (dihitung mulai sekarang) gagal dengan
+// err, untuk menguji rollback di setiap langkah (faulttest.Run). n = 0 mematikan.
+func (l *Ledger) FailCall(n int, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.fault = fault{at: n, err: err}
+}
+
+// FaultFired: fault terakhir sudah dipicu. Operasi yang sukses padahal fault terpicu = error ditelan.
+func (l *Ledger) FaultFired() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.fault.fired
+}
+
+// State adalah salinan seluruh isi Ledger untuk membandingkan sebelum/sesudah operasi.
+type State struct {
+	Wallets   map[uuid.UUID]domain.Wallet
+	Entries   []domain.Transaction
+	Topups    map[uuid.UUID]domain.Topup
+	Merchants map[uuid.UUID]domain.Merchant
+	Payments  map[uuid.UUID]domain.PaymentRequest
+	Webhooks  map[uuid.UUID]domain.WebhookLog
+	Refunds   map[uuid.UUID]domain.Refund
+}
+
+func (l *Ledger) State() State {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var entries []domain.Transaction // rollback memotong ke entries[:0] (non-nil): "kosong" selalu nil
+	if len(l.entries) > 0 {
+		entries = slices.Clone(l.entries)
+	}
+	return State{
+		Wallets: maps.Clone(l.wallets), Entries: entries, Topups: maps.Clone(l.topups),
+		Merchants: maps.Clone(l.merchants), Payments: maps.Clone(l.payments),
+		Webhooks: maps.Clone(l.webhooks), Refunds: maps.Clone(l.refunds),
+	}
+}
+
 // takeRank mencatat lock ber-rank r; error bila tx ini sudah memegang lock ber-rank lebih tinggi.
 func (s *txScope) takeRank(r lockRank, what string) error {
 	if r < s.maxRank {
@@ -196,15 +268,15 @@ var (
 )
 
 func (s *txScope) GetByUserID(_ context.Context, userID uuid.UUID) (domain.Wallet, error) {
-	if s.closed.Load() {
-		return domain.Wallet{}, errTxClosed
+	if err := s.enter(); err != nil {
+		return domain.Wallet{}, err
 	}
 	return s.l.walletOf(userID)
 }
 
 func (s *txScope) LockByIDs(_ context.Context, ids ...uuid.UUID) ([]domain.Wallet, error) {
-	if s.closed.Load() {
-		return nil, errTxClosed
+	if err := s.enter(); err != nil {
+		return nil, err
 	}
 	ids = domain.LockOrder(ids...)
 	if err := s.takeRank(rankWallet, "lock wallet"); err != nil {
@@ -234,8 +306,8 @@ func (s *txScope) LockByIDs(_ context.Context, ids ...uuid.UUID) ([]domain.Walle
 }
 
 func (s *txScope) UpdateBalance(_ context.Context, id uuid.UUID, newBalance domain.Money) error {
-	if s.closed.Load() {
-		return errTxClosed
+	if err := s.enter(); err != nil {
+		return err
 	}
 	w, ok := s.l.wallets[id]
 	if !ok {
@@ -252,8 +324,8 @@ func (s *txScope) UpdateBalance(_ context.Context, id uuid.UUID, newBalance doma
 // Insert meniru CHECK constraint (lewat Validate), FK wallet_id/merchant_id/payment_request_id,
 // dan UNIQUE parsial (payment_request_id, type).
 func (s *txScope) Insert(_ context.Context, t domain.Transaction) error {
-	if s.closed.Load() {
-		return errTxClosed
+	if err := s.enter(); err != nil {
+		return err
 	}
 	if err := t.Validate(); err != nil {
 		return err
@@ -274,8 +346,8 @@ func (s *txScope) Insert(_ context.Context, t domain.Transaction) error {
 }
 
 func (s *txScope) FindByReference(_ context.Context, walletID uuid.UUID, typ domain.TransactionType, ref uuid.UUID) (domain.Transaction, error) {
-	if s.closed.Load() {
-		return domain.Transaction{}, errTxClosed
+	if err := s.enter(); err != nil {
+		return domain.Transaction{}, err
 	}
 	for _, t := range s.l.entries {
 		if t.WalletID != nil && *t.WalletID == walletID && t.Type == typ && t.ReferenceID != nil && *t.ReferenceID == ref {

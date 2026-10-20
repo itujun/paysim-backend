@@ -327,6 +327,85 @@ func RunWalletRepoContract(t *testing.T, factory func(t *testing.T) WalletFixtur
 		testLockBlocksSecondTx(t, factory(t))
 	})
 
+	// Transisi di luar tx bersyarat status pending: timeout Snap yang terlambat (MarkFailed)
+	// tidak boleh menggagalkan top-up yang sudah sukses — saldonya sudah dikredit.
+	t.Run("AttachPayment & MarkFailed hanya mengubah top-up pending", func(t *testing.T) {
+		f := factory(t)
+		w := f.SeedWallet(t, 0)
+		seed := func() domain.Topup {
+			t.Helper()
+			tp, err := domain.NewTopup(w.ID, 50_000_00, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Topups.Create(ctx, tp); err != nil {
+				t.Fatal(err)
+			}
+			return tp
+		}
+		read := func(id uuid.UUID) domain.Topup {
+			t.Helper()
+			tp, err := f.Topups.GetForUser(ctx, id, w.UserID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return tp
+		}
+		pay := domain.GatewayPayment{Token: "tok-1", RedirectURL: "https://pay.test/1"}
+
+		pending := seed()
+		if err := f.Topups.AttachPayment(ctx, pending.ID, pay); err != nil {
+			t.Fatal(err)
+		}
+		if got := read(pending.ID); got.SnapToken == nil || *got.SnapToken != pay.Token ||
+			got.RedirectURL == nil || *got.RedirectURL != pay.RedirectURL || got.Status != domain.TopupPending {
+			t.Errorf("setelah AttachPayment = %+v", got)
+		}
+		if err := f.Topups.MarkFailed(ctx, pending.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := read(pending.ID); got.Status != domain.TopupFailed {
+			t.Errorf("status setelah MarkFailed = %s", got.Status)
+		}
+		if err := f.Topups.MarkFailed(ctx, pending.ID); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("MarkFailed kedua: %v; want ErrNotFound", err)
+		}
+		if err := f.Topups.AttachPayment(ctx, pending.ID, pay); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("AttachPayment ke top-up failed: %v; want ErrNotFound", err)
+		}
+
+		success := seed()
+		if err := f.Tx.WithinTx(ctx, func(ctx context.Context, r domain.Repos) error {
+			tp, err := r.Topups.LockByOrderID(ctx, success.OrderID)
+			if err != nil {
+				return err
+			}
+			if _, err := tp.Apply(domain.TopupSuccess, time.Now()); err != nil {
+				return err
+			}
+			return r.Topups.UpdateStatus(ctx, tp)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Topups.MarkFailed(ctx, success.ID); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("MarkFailed top-up success: %v; want ErrNotFound", err)
+		}
+		if err := f.Topups.AttachPayment(ctx, success.ID, pay); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("AttachPayment top-up success: %v; want ErrNotFound", err)
+		}
+		if got := read(success.ID); got.Status != domain.TopupSuccess || got.SettledAt == nil || got.SnapToken != nil {
+			t.Errorf("top-up success berubah = %+v", got)
+		}
+
+		unknown := uuid.Must(uuid.NewV7())
+		if err := f.Topups.MarkFailed(ctx, unknown); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("MarkFailed ID asing: %v", err)
+		}
+		if err := f.Topups.AttachPayment(ctx, unknown, pay); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("AttachPayment ID asing: %v", err)
+		}
+	})
+
 	t.Run("created_at ledger = waktu INSERT, bukan waktu mulai tx", func(t *testing.T) {
 		testCreatedAtIsInsertTime(t, factory(t))
 	})

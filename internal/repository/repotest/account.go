@@ -126,6 +126,63 @@ func RunAccountRepoContract(t *testing.T, factory func(t *testing.T) AccountFixt
 		}
 	})
 
+	t.Run("GetByEmail: semua field jalur login terbaca; email asing → ErrNotFound", func(t *testing.T) {
+		f := factory(t)
+		prefix := "get-" + uuid.NewString()[:8] + "-"
+		user, merchant, _ := seed(t, f, prefix)
+		if _, err := f.Accounts.SetActive(ctx, merchant.ID, false); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []struct {
+			u      domain.User
+			active bool
+		}{{user, true}, {merchant, false}} {
+			got, err := f.Users.GetByEmail(ctx, want.u.Email)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.ID != want.u.ID || got.Email != want.u.Email || got.PasswordHash != want.u.PasswordHash ||
+				got.Role != want.u.Role || got.IsActive != want.active || got.CreatedAt.IsZero() {
+				t.Errorf("GetByEmail(%s) = %+v", want.u.Email, got)
+			}
+		}
+		if _, err := f.Users.GetByEmail(ctx, prefix+"asing@mail.com"); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("email asing: %v; want ErrNotFound", err)
+		}
+	})
+
+	// Expired ≠ reuse: token kedaluwarsa ditolak TANPA mencabut sesi (family) — token lain di family
+	// yang sama tetap bisa dipakai. Reuse justru wajib mencabut family (TestRotate_Postgres).
+	t.Run("Rotate: token expired ditolak tanpa mencabut family", func(t *testing.T) {
+		f := factory(t)
+		user, _, _ := seed(t, f, "exp-"+uuid.NewString()[:8]+"-")
+		now := time.Now()
+		family := uuid.New()
+		token := func(expiresAt time.Time) string {
+			t.Helper()
+			h := randtoken.Hash(randtoken.New("rt_"))
+			rt := domain.RefreshToken{UserID: user.ID, FamilyID: family, TokenHash: h, ExpiresAt: expiresAt}
+			if err := f.RefreshTokens.Create(ctx, &rt); err != nil {
+				t.Fatal(err)
+			}
+			return h
+		}
+		expired, sibling := token(now.Add(-time.Minute)), token(now.Add(time.Hour))
+
+		for range 2 { // diulang: penolakan pertama tidak mengubah apa pun
+			if _, err := f.RefreshTokens.Rotate(ctx, expired, randtoken.Hash(randtoken.New("rt_")), now); !errors.Is(err, domain.ErrRefreshTokenExpired) {
+				t.Fatalf("expired: %v; want ErrRefreshTokenExpired", err)
+			}
+		}
+		rot, err := f.RefreshTokens.Rotate(ctx, sibling, randtoken.Hash(randtoken.New("rt_")), now)
+		if err != nil {
+			t.Fatalf("token lain di family tercabut oleh token expired: %v", err)
+		}
+		if rot.Next.FamilyID != family || rot.Owner.ID != user.ID {
+			t.Errorf("rotasi = %+v", rot)
+		}
+	})
+
 	t.Run("CreateAdmin: email duplikat ditolak", func(t *testing.T) {
 		f := factory(t)
 		email := "dup-" + uuid.NewString()[:8] + "@mail.com"

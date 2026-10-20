@@ -18,6 +18,7 @@ func TestLedger_WalletContract(t *testing.T) {
 		return repotest.WalletFixture{
 			Tx:      l,
 			Wallets: l,
+			Topups:  l.Topups(),
 			SeedWallet: func(_ *testing.T, balance domain.Money) domain.Wallet {
 				return l.AddWallet(uuid.Must(uuid.NewV7()), balance)
 			},

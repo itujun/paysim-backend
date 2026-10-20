@@ -27,8 +27,8 @@ var _ domain.RefundTxRepository = refundScope{}
 
 func (r refundScope) Insert(_ context.Context, f domain.Refund) error {
 	s := r.s
-	if s.closed.Load() {
-		return errTxClosed
+	if err := s.enter(); err != nil {
+		return err
 	}
 	switch {
 	case f.Amount <= 0, !slices.Contains(domain.RefundStatuses(), f.Status), f.ReferenceID == uuid.Nil,
@@ -56,8 +56,8 @@ func (r refundScope) Insert(_ context.Context, f domain.Refund) error {
 }
 
 func (r refundScope) FindByReference(_ context.Context, ref uuid.UUID) (domain.Refund, error) {
-	if r.s.closed.Load() {
-		return domain.Refund{}, errTxClosed
+	if err := r.s.enter(); err != nil {
+		return domain.Refund{}, err
 	}
 	for _, x := range r.s.l.refunds {
 		if x.ReferenceID == ref {

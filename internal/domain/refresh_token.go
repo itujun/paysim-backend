@@ -82,9 +82,6 @@ type RefreshTokenRepository interface {
 	// Lock menjamin dua refresh serentak dengan token sama tidak bisa sama-sama berhasil.
 	Rotate(ctx context.Context, oldHash, nextHash string, now time.Time) (RefreshRotation, error)
 
-	// RevokeFamily mencabut semua token dalam satu sesi.
-	RevokeFamily(ctx context.Context, familyID uuid.UUID) error
-
 	// RevokeFamilyByTokenHash mencabut sesi tempat token itu berada (logout).
 	// Token tak dikenal / sudah dicabut bukan error — logout bersifat idempoten.
 	RevokeFamilyByTokenHash(ctx context.Context, tokenHash string) error

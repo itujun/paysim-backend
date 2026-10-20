@@ -130,9 +130,9 @@ func RunAdminRepoContract(t *testing.T, factory func(t *testing.T) AdminFixture)
 		}
 		for _, c := range claimed {
 			w := c.Log
-			w.Status, w.NextRetryAt, w.LastError = domain.WebhookFailed, nil, new("HTTP 500")
+			w.Status, w.NextRetryAt, w.LastError, w.ResponseStatusCode = domain.WebhookFailed, nil, new("HTTP 500"), new(500)
 			if w.ID == done.ID {
-				w.Status, w.LastError, w.DeliveredAt = domain.WebhookDelivered, nil, new(epoch)
+				w.Status, w.LastError, w.DeliveredAt, w.ResponseStatusCode = domain.WebhookDelivered, nil, new(epoch), new(200)
 			}
 			if err := wf.Delivery.SaveResult(ctx, w); err != nil {
 				t.Fatal(err)
@@ -143,6 +143,12 @@ func RunAdminRepoContract(t *testing.T, factory func(t *testing.T) AdminFixture)
 		list, err := f.Admin.ListWebhooks(ctx, domain.AdminWebhookFilter{MerchantID: &m.ID, Limit: 10})
 		if err != nil || len(list) != 2 || list[0].ID != done.ID || list[0].MerchantName != m.BusinessName {
 			t.Fatalf("daftar: %+v %v", list, err)
+		}
+		if c := list[0].ResponseStatusCode; c == nil || *c != 200 {
+			t.Errorf("kode HTTP delivered = %v; want 200", c)
+		}
+		if c := list[1].ResponseStatusCode; c == nil || *c != 500 {
+			t.Errorf("kode HTTP failed = %v; want 500", c)
 		}
 		onlyFailed, _ := f.Admin.ListWebhooks(ctx, domain.AdminWebhookFilter{MerchantID: &m.ID, Status: &st, Limit: 10})
 		if len(onlyFailed) != 1 || onlyFailed[0].ID != failed.ID || onlyFailed[0].LastError == nil || *onlyFailed[0].LastError != "HTTP 500" || onlyFailed[0].AttemptCount != 1 {

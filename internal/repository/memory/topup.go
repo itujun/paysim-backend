@@ -128,8 +128,8 @@ func (r TopupRepository) All() []domain.Topup {
 // suatu saat memakai FOR UPDATE tidak diam-diam kembali ke pola deadlock. Mutex global tidak bisa
 // deadlock, jadi pola itu hanya ketahuan lewat guard ini.
 func (s *txScope) Create(_ context.Context, t domain.Topup) error {
-	if s.closed.Load() {
-		return errTxClosed
+	if err := s.enter(); err != nil {
+		return err
 	}
 	if !s.locked[t.WalletID] {
 		return fmt.Errorf("%w: wallet %s", errFKLockUpgrade, t.WalletID)
@@ -139,8 +139,8 @@ func (s *txScope) Create(_ context.Context, t domain.Topup) error {
 
 // LockByOrderID: mutex global WithinTx sudah setara row lock untuk seluruh data.
 func (s *txScope) LockByOrderID(_ context.Context, orderID string) (domain.Topup, error) {
-	if s.closed.Load() {
-		return domain.Topup{}, errTxClosed
+	if err := s.enter(); err != nil {
+		return domain.Topup{}, err
 	}
 	for _, t := range s.l.topups {
 		if t.OrderID == orderID {
@@ -152,8 +152,8 @@ func (s *txScope) LockByOrderID(_ context.Context, orderID string) (domain.Topup
 
 // UpdateStatus meniru CHECK status & chk_topups_settled_at.
 func (s *txScope) UpdateStatus(_ context.Context, t domain.Topup) error {
-	if s.closed.Load() {
-		return errTxClosed
+	if err := s.enter(); err != nil {
+		return err
 	}
 	cur, ok := s.l.topups[t.ID]
 	if !ok {

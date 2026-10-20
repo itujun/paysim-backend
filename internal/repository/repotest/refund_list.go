@@ -90,4 +90,32 @@ func RunRefundListContract(t *testing.T, factory func(t *testing.T) RefundListFi
 			t.Errorf("daftar global tidak memuat kedua merchant: %v", seen)
 		}
 	})
+
+	t.Run("deskripsi invoice: terisi dibaca apa adanya, kosong → nil", func(t *testing.T) {
+		f := factory(t)
+		m, _ := f.Payment.SeedMerchant(t)
+		now := time.Now()
+		withDesc, err := domain.NewPaymentRequest(domain.NewPaymentRequestParams{
+			MerchantID: m.ID, Amount: 1_000, Description: "Kopi susu ☕", CallbackURL: m.CallbackURL,
+		}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Payment.Payments.Create(ctx, withDesc); err != nil {
+			t.Fatal(err)
+		}
+		f.insertRefund(t, withDesc, nil, now.Add(time.Minute))
+		f.insertRefund(t, f.Payment.SeedPayment(t, m, now, time.Hour), nil, now)
+
+		got, err := f.Refunds.ListRefunds(ctx, domain.RefundFilter{MerchantID: &m.ID, Limit: 10})
+		if err != nil || len(got) != 2 {
+			t.Fatalf("daftar: %d %v", len(got), err)
+		}
+		if d := got[0].PaymentDescription; d == nil || *d != "Kopi susu ☕" {
+			t.Errorf("deskripsi terisi = %v", d)
+		}
+		if d := got[1].PaymentDescription; d != nil {
+			t.Errorf("deskripsi kosong = %q; want nil", *d)
+		}
+	})
 }

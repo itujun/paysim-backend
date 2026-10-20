@@ -78,6 +78,72 @@ func RunHistorySuite(t *testing.T, factory func(t *testing.T) repotest.WalletFix
 
 	// created_at semua entri disamakan: keyset (created_at, id) tetap melewati setiap entri
 	// tepat sekali, urut id DESC, dengan halaman 1 baris (setiap batas halaman jatuh di seri).
+	// Filter dievaluasi di SQL (Postgres) — memory saja tidak membuktikan array tipe, batas waktu
+	// from inklusif / to eksklusif, dan lawan transaksi dari baris pasangan.
+	t.Run("filter type (OR), from inklusif, to eksklusif, lawan transaksi", func(t *testing.T) {
+		ctx := context.Background()
+		f := factory(t)
+		a, b := f.SeedWallet(t, 100_000_00), f.SeedWallet(t, 100_000_00)
+		svc := newService(f)
+		if _, err := svc.SimulateTopup(ctx, wallet.SimulateTopupInput{UserID: a.UserID, Amount: 10_000_00, ReferenceID: uuid.Must(uuid.NewV7())}); err != nil {
+			t.Fatal(err)
+		}
+		for _, tr := range []wallet.TransferInput{
+			{FromUserID: a.UserID, ToWalletID: b.ID, Amount: 1_00, ReferenceID: uuid.Must(uuid.NewV7())},
+			{FromUserID: b.UserID, ToWalletID: a.ID, Amount: 2_00, ReferenceID: uuid.Must(uuid.NewV7())},
+		} {
+			if _, err := svc.Transfer(ctx, tr); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Entri A: topup_simulated @t0, transfer_out @t1, transfer_in @t2.
+		t0 := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
+		at := map[domain.TransactionType]time.Time{
+			domain.TransactionTopupSimulated: t0, domain.TransactionTransferOut: t0.Add(time.Hour), domain.TransactionTransferIn: t0.Add(2 * time.Hour),
+		}
+		for _, e := range f.LedgerOf(t, a.ID) {
+			f.SetCreatedAt(t, e.ID, at[e.Type])
+		}
+
+		list := func(in wallet.HistoryInput) []domain.WalletTransaction {
+			t.Helper()
+			in.UserID = a.UserID
+			res, err := svc.ListTransactions(ctx, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res.Items
+		}
+		types := func(items []domain.WalletTransaction) []domain.TransactionType {
+			out := make([]domain.TransactionType, len(items))
+			for i, it := range items {
+				out[i] = it.Type
+			}
+			return out
+		}
+		ptr := func(tm time.Time) *time.Time { return &tm }
+
+		out := list(wallet.HistoryInput{Types: []domain.TransactionType{domain.TransactionTransferOut}})
+		if len(out) != 1 || out[0].Type != domain.TransactionTransferOut || out[0].Amount != 1_00 ||
+			out[0].CounterpartyWalletID == nil || *out[0].CounterpartyWalletID != b.ID {
+			t.Errorf("type=transfer_out → %+v; want 1 entri, lawan = wallet B", out)
+		}
+		if got := types(list(wallet.HistoryInput{Types: []domain.TransactionType{domain.TransactionTransferIn, domain.TransactionTopupSimulated}})); len(got) != 2 ||
+			got[0] != domain.TransactionTransferIn || got[1] != domain.TransactionTopupSimulated {
+			t.Errorf("type=transfer_in,topup_simulated → %v; want [transfer_in topup_simulated]", got)
+		}
+		if got := list(wallet.HistoryInput{Types: []domain.TransactionType{domain.TransactionTopup}}); len(got) != 0 {
+			t.Errorf("type=topup → %v; want kosong", types(got))
+		}
+		if got := list(wallet.HistoryInput{}); len(got) != 3 || got[2].CounterpartyWalletID != nil {
+			t.Errorf("tanpa filter → %v; want 3 entri, top-up tanpa lawan", types(got))
+		}
+		// [t1, t2): t1 ikut (inklusif), t2 tidak (eksklusif).
+		if got := types(list(wallet.HistoryInput{From: ptr(t0.Add(time.Hour)), To: ptr(t0.Add(2 * time.Hour))})); len(got) != 1 || got[0] != domain.TransactionTransferOut {
+			t.Errorf("from=t1 to=t2 → %v; want [transfer_out]", got)
+		}
+	})
+
 	t.Run("created_at kembar: pagination lengkap, urut id menurun", func(t *testing.T) {
 		const n = 6
 		f := factory(t)

@@ -28,8 +28,8 @@ var _ domain.WebhookTxRepository = webhookScope{}
 // Enqueue meniru constraint 000011 + guard "merchant dikunci tx ini" (kunci induk dulu).
 func (w webhookScope) Enqueue(_ context.Context, log domain.WebhookLog) error {
 	s := w.s
-	if s.closed.Load() {
-		return errTxClosed
+	if err := s.enter(); err != nil {
+		return err
 	}
 	if err := checkWebhook(log); err != nil {
 		return err

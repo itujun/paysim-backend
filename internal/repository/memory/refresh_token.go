@@ -65,13 +65,6 @@ func (r *RefreshTokenRepository) Rotate(_ context.Context, oldHash, nextHash str
 	return domain.RefreshRotation{Old: old, Next: next, Owner: owner}, nil
 }
 
-func (r *RefreshTokenRepository) RevokeFamily(_ context.Context, familyID uuid.UUID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.revokeWhere(func(t domain.RefreshToken) bool { return t.FamilyID == familyID })
-	return nil
-}
-
 func (r *RefreshTokenRepository) RevokeFamilyByTokenHash(_ context.Context, tokenHash string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

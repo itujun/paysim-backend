@@ -33,8 +33,8 @@ var (
 
 func (p paymentScope) LockByID(_ context.Context, id uuid.UUID) (domain.PaymentRequest, error) {
 	s := p.s
-	if s.closed.Load() {
-		return domain.PaymentRequest{}, errTxClosed
+	if err := s.enter(); err != nil {
+		return domain.PaymentRequest{}, err
 	}
 	if err := s.takeRank(rankPayment, "lock payment request"); err != nil {
 		return domain.PaymentRequest{}, err
@@ -53,8 +53,8 @@ func (p paymentScope) LockByID(_ context.Context, id uuid.UUID) (domain.PaymentR
 // UpdateStatus meniru CHECK status & chk_payment_requests_paid.
 func (p paymentScope) UpdateStatus(_ context.Context, pr domain.PaymentRequest) error {
 	s := p.s
-	if s.closed.Load() {
-		return errTxClosed
+	if err := s.enter(); err != nil {
+		return err
 	}
 	cur, ok := s.l.payments[pr.ID]
 	if !ok {
@@ -72,8 +72,8 @@ func (p paymentScope) UpdateStatus(_ context.Context, pr domain.PaymentRequest) 
 
 func (m merchantScope) LockByID(_ context.Context, id uuid.UUID) (domain.Merchant, error) {
 	s := m.s
-	if s.closed.Load() {
-		return domain.Merchant{}, errTxClosed
+	if err := s.enter(); err != nil {
+		return domain.Merchant{}, err
 	}
 	if err := s.takeRank(rankMerchant, "lock merchant"); err != nil {
 		return domain.Merchant{}, err
@@ -91,8 +91,8 @@ func (m merchantScope) LockByID(_ context.Context, id uuid.UUID) (domain.Merchan
 
 func (m merchantScope) UpdateBalance(_ context.Context, id uuid.UUID, newBalance domain.Money) error {
 	s := m.s
-	if s.closed.Load() {
-		return errTxClosed
+	if err := s.enter(); err != nil {
+		return err
 	}
 	mr, ok := s.l.merchants[id]
 	if !ok {
@@ -135,8 +135,8 @@ func (s *txScope) checkInvoiceEntry(t domain.Transaction) error {
 }
 
 func (s *txScope) FindByPaymentRequest(_ context.Context, paymentRequestID uuid.UUID, typ domain.TransactionType) (domain.Transaction, error) {
-	if s.closed.Load() {
-		return domain.Transaction{}, errTxClosed
+	if err := s.enter(); err != nil {
+		return domain.Transaction{}, err
 	}
 	for _, t := range s.l.entries {
 		if t.PaymentRequestID != nil && *t.PaymentRequestID == paymentRequestID && t.Type == typ {

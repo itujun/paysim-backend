@@ -82,6 +82,22 @@ func TestRun_FirstRunIsImmediate(t *testing.T) {
 	}
 }
 
+// Shutdown sudah dimulai → tidak ada putaran baru. Di loop, ctx batal bersamaan dengan tick siap
+// bisa memilih tick (select acak); ctx yang batal sejak awal menguji cabang itu secara deterministik.
+func TestRun_NoRunAfterShutdownStarted(t *testing.T) {
+	log, _ := observed()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var runs atomic.Int32
+	Run(ctx, log, Job{Name: "t", Interval: time.Hour, Timeout: time.Second, Run: func(context.Context) error {
+		runs.Add(1)
+		return nil
+	}})
+	if n := runs.Load(); n != 0 {
+		t.Fatalf("job dijalankan %d kali setelah ctx batal; want 0", n)
+	}
+}
+
 func TestRun_WaitsForRunningJobOnShutdown(t *testing.T) {
 	log, _ := observed()
 	ctx, cancel := context.WithCancel(context.Background())

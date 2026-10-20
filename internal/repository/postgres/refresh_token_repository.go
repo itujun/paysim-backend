@@ -83,13 +83,6 @@ func (r *RefreshTokenRepository) Rotate(ctx context.Context, oldHash, nextHash s
 	return res, nil
 }
 
-func (r *RefreshTokenRepository) RevokeFamily(ctx context.Context, familyID uuid.UUID) error {
-	if err := r.q.RevokeRefreshTokenFamily(ctx, familyID); err != nil {
-		return fmt.Errorf("postgres: revoke family: %w", err)
-	}
-	return nil
-}
-
 // RevokeFamilyByTokenHash & RevokeAllForUser mengunci baris users lebih dulu (serial dengan
 // Rotate milik user yang sama), lalu UPDATE membaca snapshot baru — token pengganti hasil rotasi
 // yang baru commit ikut tercabut. Pemilik tidak ada = tidak ada yang dicabut (idempoten).
