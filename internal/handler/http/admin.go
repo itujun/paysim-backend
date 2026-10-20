@@ -20,6 +20,9 @@ import (
 type AdminService interface {
 	ListAccounts(ctx context.Context, in admin.AccountsInput) (admin.AccountsResult, error)
 	SetActive(ctx context.Context, userID uuid.UUID, active bool) (domain.User, error)
+	ListTransactions(ctx context.Context, in admin.TransactionsInput) (admin.TransactionsResult, error)
+	ListWebhooks(ctx context.Context, in admin.WebhooksInput) (admin.WebhooksResult, error)
+	RetryWebhook(ctx context.Context, id uuid.UUID) (domain.WebhookLog, error)
 }
 
 type AdminHandler struct {
@@ -78,6 +81,33 @@ func parseLimit(c *gin.Context) (*int, bool) {
 		return nil, false
 	}
 	return &n, true
+}
+
+// parseTimeRange: query `from` & `to` → RFC3339 wajib dengan offset (zona ditentukan klien).
+func parseTimeRange(c *gin.Context, from, to **time.Time) bool {
+	for _, q := range []struct {
+		name string
+		dst  **time.Time
+	}{{"from", from}, {"to", to}} {
+		if v, ok := c.GetQuery(q.name); ok {
+			ts, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				response.Error(c, http.StatusBadRequest, response.CodeValidation,
+					q.name+": harus RFC3339 dengan zona waktu, mis. 2026-10-01T00:00:00+07:00")
+				return false
+			}
+			*q.dst = &ts
+		}
+	}
+	return true
+}
+
+func queryTypes(c *gin.Context) []domain.TransactionType {
+	var out []domain.TransactionType
+	for _, t := range c.QueryArray("type") {
+		out = append(out, domain.TransactionType(t))
+	}
+	return out
 }
 
 func listMeta(next string) cursorMeta {
@@ -151,6 +181,10 @@ func writeAdminError(c *gin.Context, err error) {
 	case writeValidationError(c, err):
 	case errors.Is(err, admin.ErrUserNotFound):
 		response.Error(c, http.StatusNotFound, response.CodeUserNotFound, "User tidak ditemukan")
+	case errors.Is(err, admin.ErrWebhookNotFound):
+		response.Error(c, http.StatusNotFound, response.CodeWebhookNotFound, "Webhook tidak ditemukan")
+	case errors.Is(err, domain.ErrWebhookNotRetryable):
+		response.Error(c, http.StatusConflict, response.CodeWebhookNotRetryable, "Hanya webhook berstatus failed yang bisa dikirim ulang")
 	case errors.Is(err, domain.ErrAdminAccountProtected):
 		response.Error(c, http.StatusUnprocessableEntity, response.CodeAdminAccountProtected, "Akun admin tidak bisa diubah lewat panel")
 	case response.ContextError(c, err):
@@ -158,4 +192,155 @@ func writeAdminError(c *gin.Context, err error) {
 		_ = c.Error(err)
 		response.InternalError(c)
 	}
+}
+
+// queryUUID: query opsional berformat UUID (salah → 400).
+func queryUUID(c *gin.Context, name string) (*uuid.UUID, bool) {
+	v, ok := c.GetQuery(name)
+	if !ok || v == "" {
+		return nil, true
+	}
+	id, err := uuid.Parse(v)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, response.CodeValidation, name+": harus UUID")
+		return nil, false
+	}
+	return &id, true
+}
+
+type ledgerOwner struct {
+	Kind  string    `json:"kind"` // wallet | merchant
+	ID    uuid.UUID `json:"id"`
+	Email string    `json:"email"`
+}
+
+type adminTransactionResponse struct {
+	ID               uuid.UUID              `json:"id"`
+	Type             domain.TransactionType `json:"type"`
+	Direction        domain.Direction       `json:"direction"`
+	Amount           domain.Money           `json:"amount"`
+	BalanceAfter     domain.Money           `json:"balance_after"`
+	ReferenceID      *uuid.UUID             `json:"reference_id"`
+	PaymentRequestID *uuid.UUID             `json:"payment_id"`
+	Owner            ledgerOwner            `json:"owner"`
+	CreatedAt        time.Time              `json:"created_at"`
+}
+
+// ListTransactions godoc: GET /api/admin/transactions?type=&wallet_id=&merchant_id=&from=&to=&limit=&cursor=
+// — seluruh ledger, terbaru dulu (US5.1).
+func (h *AdminHandler) ListTransactions(c *gin.Context) {
+	in := admin.TransactionsInput{Types: queryTypes(c), Cursor: c.Query("cursor")}
+	var ok bool
+	if in.Limit, ok = parseLimit(c); !ok || !parseTimeRange(c, &in.From, &in.To) {
+		return
+	}
+	if in.WalletID, ok = queryUUID(c, "wallet_id"); !ok {
+		return
+	}
+	if in.MerchantID, ok = queryUUID(c, "merchant_id"); !ok {
+		return
+	}
+	res, err := h.svc.ListTransactions(c.Request.Context(), in)
+	if err != nil {
+		writeAdminError(c, err)
+		return
+	}
+	items := make([]adminTransactionResponse, len(res.Items))
+	for i, t := range res.Items {
+		owner := ledgerOwner{Kind: "wallet", Email: t.OwnerEmail}
+		if t.WalletID != nil {
+			owner.ID = *t.WalletID
+		} else if t.MerchantID != nil {
+			owner.Kind, owner.ID = "merchant", *t.MerchantID
+		}
+		items[i] = adminTransactionResponse{
+			ID: t.ID, Type: t.Type, Direction: t.Type.Direction(), Amount: t.Amount, BalanceAfter: t.BalanceAfter,
+			ReferenceID: t.ReferenceID, PaymentRequestID: t.PaymentRequestID, Owner: owner, CreatedAt: t.CreatedAt.UTC(),
+		}
+	}
+	c.Header("Cache-Control", "no-store")
+	response.List(c, http.StatusOK, items, listMeta(res.NextCursor))
+}
+
+type adminWebhookResponse struct {
+	ID                 uuid.UUID               `json:"id"`
+	MerchantID         uuid.UUID               `json:"merchant_id"`
+	MerchantName       string                  `json:"merchant_name,omitempty"`
+	PaymentID          *uuid.UUID              `json:"payment_id"`
+	EventType          domain.WebhookEventType `json:"event_type"`
+	TargetURL          string                  `json:"target_url"`
+	Status             domain.WebhookStatus    `json:"status"`
+	AttemptCount       int                     `json:"attempt_count"`
+	NextRetryAt        *time.Time              `json:"next_retry_at"`
+	LastAttemptedAt    *time.Time              `json:"last_attempted_at"`
+	ResponseStatusCode *int                    `json:"response_status_code"`
+	LastError          *string                 `json:"last_error"`
+	DeliveredAt        *time.Time              `json:"delivered_at"`
+	CreatedAt          time.Time               `json:"created_at"`
+}
+
+func utcPtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	return new(t.UTC())
+}
+
+func toAdminWebhookResponse(w domain.WebhookLog, merchantName string) adminWebhookResponse {
+	return adminWebhookResponse{
+		ID: w.ID, MerchantID: w.MerchantID, MerchantName: merchantName, PaymentID: w.PaymentRequestID,
+		EventType: w.EventType, TargetURL: w.TargetURL, Status: w.Status, AttemptCount: w.AttemptCount,
+		NextRetryAt: utcPtr(w.NextRetryAt), LastAttemptedAt: utcPtr(w.LastAttemptedAt),
+		ResponseStatusCode: w.ResponseStatusCode, LastError: w.LastError, DeliveredAt: utcPtr(w.DeliveredAt),
+		CreatedAt: w.CreatedAt.UTC(),
+	}
+}
+
+// ListWebhooks godoc: GET /api/admin/webhooks?status=&merchant_id=&limit=&cursor= — status
+// pengiriman webhook semua merchant (US5.2). Payload tidak disertakan.
+func (h *AdminHandler) ListWebhooks(c *gin.Context) {
+	in := admin.WebhooksInput{Status: c.Query("status"), Cursor: c.Query("cursor")}
+	var ok bool
+	if in.Limit, ok = parseLimit(c); !ok {
+		return
+	}
+	if in.MerchantID, ok = queryUUID(c, "merchant_id"); !ok {
+		return
+	}
+	res, err := h.svc.ListWebhooks(c.Request.Context(), in)
+	if err != nil {
+		writeAdminError(c, err)
+		return
+	}
+	items := make([]adminWebhookResponse, len(res.Items))
+	for i, w := range res.Items {
+		items[i] = toAdminWebhookResponse(w.WebhookLog, w.MerchantName)
+	}
+	c.Header("Cache-Control", "no-store")
+	response.List(c, http.StatusOK, items, listMeta(res.NextCursor))
+}
+
+// RetryWebhook godoc: POST /api/admin/webhooks/:id/retry — event failed dijadwalkan ulang
+// sekarang (satu percobaan tambahan lewat worker). Bukan failed → 409 WEBHOOK_NOT_RETRYABLE.
+func (h *AdminHandler) RetryWebhook(c *gin.Context) {
+	p, ok := middleware.PrincipalFrom(c)
+	if !ok {
+		_ = c.Error(errors.New("AdminHandler.RetryWebhook dipasang tanpa middleware.Auth"))
+		response.InternalError(c)
+		return
+	}
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, response.CodeValidation, "id: harus UUID")
+		return
+	}
+	w, err := h.svc.RetryWebhook(c.Request.Context(), id)
+	if err != nil {
+		writeAdminError(c, err)
+		return
+	}
+	h.log.Info("admin mengirim ulang webhook",
+		zap.String("admin_id", p.UserID.String()), zap.String("webhook_id", w.ID.String()), zap.Int("attempt_count", w.AttemptCount))
+	c.Header("Cache-Control", "no-store")
+	response.Data(c, http.StatusOK, toAdminWebhookResponse(w, ""))
 }

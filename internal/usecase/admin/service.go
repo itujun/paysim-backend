@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -26,15 +27,32 @@ const (
 type Deps struct {
 	Users    domain.UserRepository
 	Accounts domain.AccountRepository
+	Reader   domain.AdminReader
+	Notifier Notifier         // nil = tanpa pembangun (dispatcher tetap polling)
+	Now      func() time.Time // nil = time.Now
 }
 
 type Service struct {
 	users    domain.UserRepository
 	accounts domain.AccountRepository
+	reader   domain.AdminReader
+	notifier Notifier
+	now      func() time.Time
 }
 
+type noopNotifier struct{}
+
+func (noopNotifier) Notify() {}
+
 func NewService(d Deps) *Service {
-	return &Service{users: d.Users, accounts: d.Accounts}
+	s := &Service{users: d.Users, accounts: d.Accounts, reader: d.Reader, notifier: d.Notifier, now: d.Now}
+	if s.notifier == nil {
+		s.notifier = noopNotifier{}
+	}
+	if s.now == nil {
+		s.now = time.Now
+	}
+	return s
 }
 
 type AccountsInput struct {

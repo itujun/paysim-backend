@@ -211,6 +211,9 @@ func NewRouter(d RouterDeps) *gin.Engine {
 		adminWrite := byUser(rlAdminWrite, d.RateLimits.AdminWrite)
 		adminGroup.GET("/users", d.Admin.ListAccounts)
 		adminGroup.PATCH("/users/:id/status", adminWrite, d.Admin.SetUserStatus)
+		adminGroup.GET("/transactions", d.Admin.ListTransactions)
+		adminGroup.GET("/webhooks", d.Admin.ListWebhooks)
+		adminGroup.POST("/webhooks/:id/retry", adminWrite, d.Admin.RetryWebhook)
 	}
 
 	return r

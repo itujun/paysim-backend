@@ -137,6 +137,7 @@ func run() error {
 		Refund:   httphandler.NewRefundHandler(refundSvc),
 		Admin: httphandler.NewAdminHandler(admin.NewService(admin.Deps{
 			Users: postgres.NewUserRepository(pool), Accounts: postgres.NewUserRepository(pool),
+			Reader: postgres.NewAdminRepository(pool), Notifier: webhookSignal,
 		}), log),
 		Merchants:      merchants,
 		Webhook:        httphandler.NewWebhookHandler(walletSvc),

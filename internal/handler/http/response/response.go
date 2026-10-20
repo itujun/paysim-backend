@@ -66,6 +66,8 @@ const (
 	// Admin.
 	CodeUserNotFound          = "USER_NOT_FOUND"
 	CodeAdminAccountProtected = "ADMIN_ACCOUNT_PROTECTED"
+	CodeWebhookNotFound       = "WEBHOOK_NOT_FOUND"
+	CodeWebhookNotRetryable   = "WEBHOOK_NOT_RETRYABLE" // 409: hanya status failed
 )
 
 // StatusClientClosedRequest (499, konvensi nginx): client memutus koneksi sebelum

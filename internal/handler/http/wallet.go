@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -268,31 +267,9 @@ func (h *WalletHandler) ListTransactions(c *gin.Context) {
 		response.InternalError(c)
 		return
 	}
-	in := wallet.HistoryInput{UserID: p.UserID, Cursor: c.Query("cursor")}
-	if v, ok := c.GetQuery("limit"); ok {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			response.Error(c, http.StatusBadRequest, response.CodeValidation, "limit: harus bilangan bulat")
-			return
-		}
-		in.Limit = &n
-	}
-	for _, t := range c.QueryArray("type") {
-		in.Types = append(in.Types, domain.TransactionType(t))
-	}
-	for _, q := range []struct {
-		name string
-		dst  **time.Time
-	}{{"from", &in.From}, {"to", &in.To}} {
-		if v, ok := c.GetQuery(q.name); ok {
-			ts, err := time.Parse(time.RFC3339, v)
-			if err != nil {
-				response.Error(c, http.StatusBadRequest, response.CodeValidation,
-					q.name+": harus RFC3339 dengan zona waktu, mis. 2026-10-01T00:00:00+07:00")
-				return
-			}
-			*q.dst = &ts
-		}
+	in := wallet.HistoryInput{UserID: p.UserID, Cursor: c.Query("cursor"), Types: queryTypes(c)}
+	if in.Limit, ok = parseLimit(c); !ok || !parseTimeRange(c, &in.From, &in.To) {
+		return
 	}
 
 	res, err := h.svc.ListTransactions(c.Request.Context(), in)

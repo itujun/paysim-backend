@@ -104,3 +104,14 @@ func TestUserRepository_AccountContract(t *testing.T) {
 		return repotest.AccountFixture{Users: users, Accounts: users, RefreshTokens: memory.NewRefreshTokenRepository(users)}
 	})
 }
+
+func TestUserRepository_AdminContract(t *testing.T) {
+	repotest.RunAdminRepoContract(t, func(*testing.T) repotest.AdminFixture {
+		l := memory.NewLedger()
+		users := memory.NewUserRepository(l)
+		return repotest.AdminFixture{Admin: users, Webhook: repotest.WebhookFixture{
+			Tx: l, Delivery: l.Webhooks(),
+			Payment: repotest.PaymentFixture{Users: users, Merchants: l.Merchants(), Payments: l.PaymentRequests(), Settings: l.Merchants()},
+		}}
+	})
+}

@@ -107,7 +107,7 @@ func newTestAppWith(t *testing.T, opts appOptions) *testApp {
 			Payment:        NewPaymentHandler(paymentSvc, opts.publicURL),
 			Merchant:       NewMerchantHandler(webhookSvc),
 			Refund:         NewRefundHandler(refund.NewService(refund.Deps{Merchants: ledger.Merchants(), Tx: ledger})),
-			Admin:          NewAdminHandler(admin.NewService(admin.Deps{Users: users, Accounts: users}), zap.New(logCore)),
+			Admin:          NewAdminHandler(admin.NewService(admin.Deps{Users: users, Accounts: users, Reader: users}), zap.New(logCore)),
 			Merchants:      ledger.Merchants(),
 			Webhook:        NewWebhookHandler(walletSvc),
 			SimulatedTopup: opts.simulatedTopup,

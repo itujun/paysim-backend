@@ -101,8 +101,11 @@ var routePolicy = map[string]access{
 	"POST /api/payments/:id/refund":          merchantKey.limited(rlRefund),
 	"POST /api/merchant/payments/:id/refund": merchantOnly.limited(rlRefund),
 	// Panel admin.
-	"GET /api/admin/users":              adminOnly.exemptLimit("baca, panel admin"),
-	"PATCH /api/admin/users/:id/status": adminOnly.limited(rlAdminWrite),
+	"GET /api/admin/users":               adminOnly.exemptLimit("baca, panel admin"),
+	"PATCH /api/admin/users/:id/status":  adminOnly.limited(rlAdminWrite),
+	"GET /api/admin/transactions":        adminOnly.exemptLimit("baca, panel admin"),
+	"GET /api/admin/webhooks":            adminOnly.exemptLimit("baca, panel admin"),
+	"POST /api/admin/webhooks/:id/retry": adminOnly.limited(rlAdminWrite),
 }
 
 func registeredRoutes(t *testing.T, h http.Handler) []string {

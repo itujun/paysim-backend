@@ -62,6 +62,19 @@ MUTATIONS=(
 	"webhook-claim-attempt|db/queries/webhook_logs.sql|s/attempt_count = w\.attempt_count \+ 1/attempt_count = w.attempt_count/|TestWebhookRepoContract_Postgres"
 	"webhook-save-guard|db/queries/webhook_logs.sql|s/ AND attempt_count = \@attempt_count;/ AND (attempt_count = \@attempt_count OR true);/|TestWebhookRepoContract_Postgres/SaveResult"
 	"webhook-claim-due|db/queries/webhook_logs.sql|s/AND next_retry_at <= \@now::timestamptz//|TestWebhookRepoContract_Postgres"
+	# Panel admin (T3.10): retry hanya event failed & attempt_count (token lease) tidak di-reset,
+	# keyset/rentang eksklusif, pemilik ledger merchant ikut (COALESCE), filter role & status.
+	"admin-retry-status|db/queries/admin.sql|s/WHERE id = \@id AND status = 'failed'/WHERE id = \@id/|TestAdminRepoContract_Postgres/ListWebhooks"
+	"admin-retry-reset-attempt|db/queries/admin.sql|s/SET status = 'retrying', next_retry_at/SET status = 'retrying', attempt_count = 0, next_retry_at/|TestAdminRepoContract_Postgres/ListWebhooks"
+	"admin-tx-cursor-inklusif|db/queries/admin.sql|s/\(t\.created_at, t\.id\) < \(/(t.created_at, t.id) <= (/|TestAdminRepoContract_Postgres/ListTransactions"
+	"admin-tx-to-inklusif|db/queries/admin.sql|s/t\.created_at < sqlc\.narg\(to_time\)/t.created_at <= sqlc.narg(to_time)/|TestAdminRepoContract_Postgres/ListTransactions"
+	"admin-tx-owner-merchant|db/queries/admin.sql|s/COALESCE\(w\.user_id, m\.user_id\)/w.user_id/|TestAdminRepoContract_Postgres/ListTransactions"
+	"admin-webhook-status|db/queries/admin.sql|s/\(sqlc\.narg\(status\)::text IS NULL OR w\.status = sqlc\.narg\(status\)\)/(sqlc.narg(status)::text IS NULL OR true)/|TestAdminRepoContract_Postgres/ListWebhooks"
+	"account-role|db/queries/users.sql|s/OR u\.role = sqlc\.narg\(role\)\)/OR true)/|TestAccountRepoContract_Postgres/ListAccounts"
+	"account-cursor-inklusif|db/queries/users.sql|s/\(u\.created_at, u\.id\) < \(/(u.created_at, u.id) <= (/|TestAccountRepoContract_Postgres/ListAccounts"
+	# EKUIVALEN: ESCAPE '\' = escape default LIKE di Postgres; dipertahankan agar eksplisit (repo
+	# meng-escape %, _ dan \ dengan backslash — dikunci contract "wildcard dicocokkan apa adanya").
+	"account-like-escape|db/queries/users.sql|s/ LIKE \@email_pattern ESCAPE '\\\\'/ LIKE \@email_pattern/|TestAccountRepoContract_Postgres/ListAccounts|equiv"
 	# EKUIVALEN: lock baris token (OF rt) di GetRefreshTokenWithOwnerForUpdate. Rotate sudah
 	# mengunci baris users (LockUserByRefreshTokenHash) sebelum query ini, dan semua jalur yang
 	# mengubah refresh_tokens (Rotate, logout, logout-all) mengambil lock users yang sama → rotasi
