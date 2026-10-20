@@ -29,6 +29,7 @@ type Notifier interface{ Notify() }
 
 type Deps struct {
 	Merchants domain.MerchantReader
+	Refunds   domain.RefundReader // riwayat refund (US5.4)
 	Tx        domain.TxManager
 	Notifier  Notifier         // nil = dispatcher hanya polling
 	Now       func() time.Time // nil = time.Now
@@ -36,6 +37,7 @@ type Deps struct {
 
 type Service struct {
 	merchants domain.MerchantReader
+	refunds   domain.RefundReader
 	tx        domain.TxManager
 	notifier  Notifier
 	now       func() time.Time
@@ -45,7 +47,7 @@ func NewService(d Deps) *Service {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Service{merchants: d.Merchants, tx: d.Tx, notifier: d.Notifier, now: d.Now}
+	return &Service{merchants: d.Merchants, refunds: d.Refunds, tx: d.Tx, notifier: d.Notifier, now: d.Now}
 }
 
 type CreateInput struct {

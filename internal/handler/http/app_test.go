@@ -18,10 +18,10 @@ import (
 	"github.com/itujun/paysim-backend/internal/repository/memory"
 	"github.com/itujun/paysim-backend/internal/usecase/admin"
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
+	"github.com/itujun/paysim-backend/internal/usecase/merchant"
 	"github.com/itujun/paysim-backend/internal/usecase/payment"
 	"github.com/itujun/paysim-backend/internal/usecase/refund"
 	"github.com/itujun/paysim-backend/internal/usecase/wallet"
-	"github.com/itujun/paysim-backend/internal/usecase/webhook"
 	"github.com/itujun/paysim-backend/pkg/accesstoken"
 	"github.com/itujun/paysim-backend/pkg/password"
 	"github.com/itujun/paysim-backend/pkg/secretbox"
@@ -80,7 +80,8 @@ func newTestAppWith(t *testing.T, opts appOptions) *testApp {
 	if err != nil {
 		t.Fatal(err)
 	}
-	webhookSvc := webhook.NewService(webhook.Deps{Merchants: ledger.Merchants(), Settings: ledger.Merchants(), Secrets: secrets})
+	merchantSvc := merchant.NewService(merchant.Deps{Merchants: ledger.Merchants(), Settings: ledger.Merchants(), Secrets: secrets},
+		merchant.Config{RequireHTTPSCallback: true})
 	svc, err := auth.NewService(auth.Deps{Users: users, RefreshTokens: refresh, Hasher: hasher, Tokens: tokens, Secrets: secrets},
 		auth.Config{RefreshTTL: 7 * 24 * time.Hour})
 	if err != nil {
@@ -105,9 +106,9 @@ func newTestAppWith(t *testing.T, opts appOptions) *testApp {
 			Auth:           NewAuthHandler(svc, CookieConfig{Secure: true}),
 			Wallet:         NewWalletHandler(walletSvc),
 			Payment:        NewPaymentHandler(paymentSvc, opts.publicURL),
-			Merchant:       NewMerchantHandler(webhookSvc),
-			Refund:         NewRefundHandler(refund.NewService(refund.Deps{Merchants: ledger.Merchants(), Tx: ledger})),
-			Admin:          NewAdminHandler(admin.NewService(admin.Deps{Users: users, Accounts: users, Reader: users}), zap.New(logCore)),
+			Merchant:       NewMerchantHandler(merchantSvc),
+			Refund:         NewRefundHandler(refund.NewService(refund.Deps{Merchants: ledger.Merchants(), Refunds: ledger.Refunds(), Tx: ledger})),
+			Admin:          NewAdminHandler(admin.NewService(admin.Deps{Users: users, Accounts: users, Reader: users, Refunds: ledger.Refunds()}), zap.New(logCore)),
 			Merchants:      ledger.Merchants(),
 			Webhook:        NewWebhookHandler(walletSvc),
 			SimulatedTopup: opts.simulatedTopup,

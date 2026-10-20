@@ -63,6 +63,18 @@ func (l *Ledger) addMerchant(m domain.Merchant) {
 var _ domain.MerchantSettingsRepository = MerchantRepository{}
 
 func (r MerchantRepository) SetWebhookSecret(ctx context.Context, merchantID uuid.UUID, enc []byte) error {
+	return r.update(ctx, merchantID, func(m *domain.Merchant) { m.WebhookSecretEnc = bytes.Clone(enc) })
+}
+
+func (r MerchantRepository) SetAPIKeyHash(ctx context.Context, merchantID uuid.UUID, hash string) error {
+	return r.update(ctx, merchantID, func(m *domain.Merchant) { m.APIKeyHash = hash })
+}
+
+func (r MerchantRepository) SetCallbackURL(ctx context.Context, merchantID uuid.UUID, url string) error {
+	return r.update(ctx, merchantID, func(m *domain.Merchant) { m.CallbackURL = url })
+}
+
+func (r MerchantRepository) update(ctx context.Context, merchantID uuid.UUID, fn func(*domain.Merchant)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -72,7 +84,7 @@ func (r MerchantRepository) SetWebhookSecret(ctx context.Context, merchantID uui
 	if !ok {
 		return fmt.Errorf("memory: merchant %s: %w", merchantID, domain.ErrNotFound)
 	}
-	m.WebhookSecretEnc = bytes.Clone(enc)
+	fn(&m)
 	r.l.merchants[merchantID] = m
 	return nil
 }

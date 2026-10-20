@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/itujun/paysim-backend/internal/domain"
 	"github.com/itujun/paysim-backend/internal/repository/postgres/sqlcgen"
@@ -37,6 +38,10 @@ func (r refundTxRepo) FindByReference(ctx context.Context, ref uuid.UUID) (domai
 	if err != nil {
 		return domain.Refund{}, fmt.Errorf("postgres: refund reference %s: %w", ref, notFound(err))
 	}
+	return toDomainRefund(row)
+}
+
+func toDomainRefund(row sqlcgen.Refund) (domain.Refund, error) {
 	amount, err := toMoney(row.Amount)
 	if err != nil {
 		return domain.Refund{}, fmt.Errorf("postgres: refund %s amount: %w", row.ID, err)
@@ -52,4 +57,45 @@ func (r refundTxRepo) FindByReference(ctx context.Context, ref uuid.UUID) (domai
 		f.FailureCode = new(domain.RefundFailureCode(row.FailureCode.String))
 	}
 	return f, nil
+}
+
+// RefundRepository: riwayat refund (baca, di luar tx).
+type RefundRepository struct {
+	q *sqlcgen.Queries
+}
+
+var _ domain.RefundReader = RefundRepository{}
+
+func NewRefundRepository(pool *pgxpool.Pool) RefundRepository {
+	return RefundRepository{q: sqlcgen.New(pool)}
+}
+
+func (r RefundRepository) ListRefunds(ctx context.Context, f domain.RefundFilter) ([]domain.RefundListItem, error) {
+	limit, err := rowLimit(f.Limit)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list refunds: %w", err)
+	}
+	p := sqlcgen.ListRefundsParams{MerchantID: f.MerchantID, RowLimit: limit}
+	if f.Status != nil {
+		p.Status = pgtype.Text{String: string(*f.Status), Valid: true}
+	}
+	if f.After != nil {
+		p.CursorAt, p.CursorID = &f.After.CreatedAt, f.After.ID
+	}
+	rows, err := r.q.ListRefunds(ctx, p)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list refunds: %w", err)
+	}
+	out := make([]domain.RefundListItem, len(rows))
+	for i, row := range rows {
+		rf, err := toDomainRefund(row.Refund)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = domain.RefundListItem{Refund: rf, MerchantName: row.MerchantName}
+		if row.PaymentDescription.Valid {
+			out[i].PaymentDescription = &row.PaymentDescription.String
+		}
+	}
+	return out, nil
 }

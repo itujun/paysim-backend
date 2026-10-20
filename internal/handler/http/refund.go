@@ -17,6 +17,7 @@ import (
 
 type RefundService interface {
 	Create(ctx context.Context, in refund.CreateInput) (domain.Refund, error)
+	List(ctx context.Context, merchantUserID uuid.UUID, in refund.QueryInput) (refund.ListResult, error)
 }
 
 type RefundHandler struct {
@@ -69,10 +70,56 @@ func (h *RefundHandler) Create(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	response.Data(c, http.StatusCreated, refundResponse{
+	response.Data(c, http.StatusCreated, toRefundResponse(f))
+}
+
+func toRefundResponse(f domain.Refund) refundResponse {
+	return refundResponse{
 		RefundID: f.ID, PaymentID: f.PaymentRequestID, Amount: f.Amount, Currency: currencyIDR, Status: f.Status,
 		FailureCode: f.FailureCode, Reason: f.Reason, ReferenceID: f.ReferenceID, ProcessedAt: f.ProcessedAt.UTC(),
+	}
+}
+
+// refundListItemResponse: item riwayat refund — refund + konteks tampilan.
+type refundListItemResponse struct {
+	refundResponse
+	MerchantID         uuid.UUID `json:"merchant_id"`
+	MerchantName       string    `json:"merchant_name"`
+	PaymentDescription *string   `json:"payment_description"`
+}
+
+// writeRefundList: respons daftar refund (merchant & admin) — bentuk sama.
+func writeRefundList(c *gin.Context, res refund.ListResult) {
+	items := make([]refundListItemResponse, len(res.Items))
+	for i, x := range res.Items {
+		items[i] = refundListItemResponse{
+			refundResponse: toRefundResponse(x.Refund), MerchantID: x.MerchantID,
+			MerchantName: x.MerchantName, PaymentDescription: x.PaymentDescription,
+		}
+	}
+	c.Header("Cache-Control", "no-store")
+	response.List(c, http.StatusOK, items, listMeta(res.NextCursor))
+}
+
+// List godoc: GET /api/merchant/refunds?status=&limit=&cursor= — riwayat refund merchant
+// pemanggil (US5.4), termasuk yang gagal, terbaru dulu.
+func (h *RefundHandler) List(c *gin.Context) {
+	p, ok := merchantPrincipal(c, "RefundHandler.List")
+	if !ok {
+		return
+	}
+	limit, ok := parseLimit(c)
+	if !ok {
+		return
+	}
+	res, err := h.svc.List(c.Request.Context(), p.UserID, refund.QueryInput{
+		Status: c.Query("status"), Limit: limit, Cursor: c.Query("cursor"),
 	})
+	if err != nil {
+		writeRefundError(c, err)
+		return
+	}
+	writeRefundList(c, res)
 }
 
 // writeRefundError: ErrMerchantMissing & error tak dikenal → 500.

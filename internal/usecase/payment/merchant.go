@@ -41,19 +41,10 @@ type ListResult struct {
 // ListForMerchant: invoice milik merchant pemanggil, terbaru dulu, keyset pagination. Status
 // efektif: pending yang lewat batas dikembalikan expired (scanner T2.3 bisa terlambat).
 func (s *Service) ListForMerchant(ctx context.Context, in ListInput) (ListResult, error) {
-	f := domain.MerchantPaymentFilter{Limit: DefaultListLimit}
-	if in.Limit != nil {
-		if *in.Limit < 1 || *in.Limit > MaxListLimit {
-			return ListResult{}, domain.Invalid("limit", "harus antara 1 dan %d", MaxListLimit)
-		}
-		f.Limit = *in.Limit
-	}
-	if in.Cursor != "" {
-		c, err := keyset.Decode(in.Cursor)
-		if err != nil {
-			return ListResult{}, err
-		}
-		f.After = &c
+	var f domain.MerchantPaymentFilter
+	var err error
+	if f.Limit, f.After, err = keyset.ParsePage(in.Limit, in.Cursor, DefaultListLimit, MaxListLimit); err != nil {
+		return ListResult{}, err
 	}
 	m, err := s.MerchantProfile(ctx, in.MerchantUserID)
 	if err != nil {

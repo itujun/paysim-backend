@@ -68,3 +68,69 @@ func (q *Queries) InsertRefund(ctx context.Context, arg InsertRefundParams) erro
 	)
 	return err
 }
+
+const listRefunds = `-- name: ListRefunds :many
+SELECT r.id, r.payment_request_id, r.merchant_id, r.amount, r.status, r.reason, r.failure_code, r.reference_id, r.processed_at, r.created_at, m.business_name AS merchant_name, p.description AS payment_description
+FROM refunds r
+JOIN merchants m ON m.id = r.merchant_id
+JOIN payment_requests p ON p.id = r.payment_request_id
+WHERE ($1::uuid IS NULL OR r.merchant_id = $1)
+  AND ($2::text IS NULL OR r.status = $2)
+  AND ($3::timestamptz IS NULL OR (r.processed_at, r.id) < ($3, $4::uuid))
+ORDER BY r.processed_at DESC, r.id DESC
+LIMIT $5
+`
+
+type ListRefundsParams struct {
+	MerchantID *uuid.UUID
+	Status     pgtype.Text
+	CursorAt   *time.Time
+	CursorID   uuid.UUID
+	RowLimit   int32
+}
+
+type ListRefundsRow struct {
+	Refund             Refund
+	MerchantName       string
+	PaymentDescription pgtype.Text
+}
+
+// Riwayat refund (US5.4 + admin), terbaru dulu. merchant_id NULL = semua (admin).
+func (q *Queries) ListRefunds(ctx context.Context, arg ListRefundsParams) ([]ListRefundsRow, error) {
+	rows, err := q.db.Query(ctx, listRefunds,
+		arg.MerchantID,
+		arg.Status,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRefundsRow{}
+	for rows.Next() {
+		var i ListRefundsRow
+		if err := rows.Scan(
+			&i.Refund.ID,
+			&i.Refund.PaymentRequestID,
+			&i.Refund.MerchantID,
+			&i.Refund.Amount,
+			&i.Refund.Status,
+			&i.Refund.Reason,
+			&i.Refund.FailureCode,
+			&i.Refund.ReferenceID,
+			&i.Refund.ProcessedAt,
+			&i.Refund.CreatedAt,
+			&i.MerchantName,
+			&i.PaymentDescription,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

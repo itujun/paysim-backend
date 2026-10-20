@@ -172,6 +172,24 @@ func (q *Queries) LockMerchantByID(ctx context.Context, id uuid.UUID) (LockMerch
 	return i, err
 }
 
+const updateMerchantAPIKeyHash = `-- name: UpdateMerchantAPIKeyHash :execrows
+UPDATE merchants SET api_key_hash = $2, updated_at = now() WHERE id = $1
+`
+
+type UpdateMerchantAPIKeyHashParams struct {
+	ID         uuid.UUID
+	ApiKeyHash string
+}
+
+// Rotasi API key (dashboard): hash lama langsung tidak cocok lagi dengan key mana pun.
+func (q *Queries) UpdateMerchantAPIKeyHash(ctx context.Context, arg UpdateMerchantAPIKeyHashParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateMerchantAPIKeyHash, arg.ID, arg.ApiKeyHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateMerchantBalance = `-- name: UpdateMerchantBalance :execrows
 UPDATE merchants SET balance = $2, updated_at = now() WHERE id = $1
 `
@@ -183,6 +201,25 @@ type UpdateMerchantBalanceParams struct {
 
 func (q *Queries) UpdateMerchantBalance(ctx context.Context, arg UpdateMerchantBalanceParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateMerchantBalance, arg.ID, arg.Balance)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateMerchantCallbackURL = `-- name: UpdateMerchantCallbackURL :execrows
+UPDATE merchants SET callback_url = $2, updated_at = now() WHERE id = $1
+`
+
+type UpdateMerchantCallbackURLParams struct {
+	ID          uuid.UUID
+	CallbackUrl string
+}
+
+// Callback default merchant: berlaku untuk invoice BARU (invoice & event webhook menyimpan
+// callback/target-nya sendiri saat dibuat).
+func (q *Queries) UpdateMerchantCallbackURL(ctx context.Context, arg UpdateMerchantCallbackURLParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateMerchantCallbackURL, arg.ID, arg.CallbackUrl)
 	if err != nil {
 		return 0, err
 	}

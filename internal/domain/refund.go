@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -20,6 +21,8 @@ const (
 )
 
 func RefundStatuses() []RefundStatus { return []RefundStatus{RefundFailed, RefundSucceeded} }
+
+func (s RefundStatus) Valid() bool { return slices.Contains(RefundStatuses(), s) }
 
 // RefundFailureCode: alasan refund gagal saat dieksekusi (bukan prasyarat — prasyarat ditolak
 // tanpa baris refund). Dikirim ke merchant di respons & webhook refund.failed.
@@ -87,4 +90,25 @@ type RefundTxRepository interface {
 	Insert(ctx context.Context, r Refund) error
 	// FindByReference: refund dengan reference_id ref (backstop Idempotency-Key). ErrNotFound bila tidak ada.
 	FindByReference(ctx context.Context, ref uuid.UUID) (Refund, error)
+}
+
+// RefundFilter: kriteria daftar refund yang SUDAH divalidasi usecase. Urutan terbaru dulu,
+// keyset (processed_at, id) — Cursor.CreatedAt berisi processed_at.
+type RefundFilter struct {
+	MerchantID *uuid.UUID // nil = semua merchant (admin)
+	Status     *RefundStatus
+	After      *Cursor
+	Limit      int
+}
+
+// RefundListItem: refund + konteks tampilan (nama merchant, deskripsi invoice).
+type RefundListItem struct {
+	Refund
+	MerchantName       string
+	PaymentDescription *string
+}
+
+// RefundReader: riwayat refund (US5.4 merchant, panel admin) — baca saja, di luar tx.
+type RefundReader interface {
+	ListRefunds(ctx context.Context, f RefundFilter) ([]RefundListItem, error)
 }

@@ -65,6 +65,10 @@ type MerchantReader interface {
 type MerchantSettingsRepository interface {
 	// SetWebhookSecret mengganti secret webhook terenkripsi. ErrNotFound bila merchant tidak ada.
 	SetWebhookSecret(ctx context.Context, merchantID uuid.UUID, enc []byte) error
+	// SetAPIKeyHash mengganti hash API key (key lama langsung tidak berlaku). ErrNotFound bila tidak ada.
+	SetAPIKeyHash(ctx context.Context, merchantID uuid.UUID, hash string) error
+	// SetCallbackURL mengganti callback default (untuk invoice baru). ErrNotFound bila tidak ada.
+	SetCallbackURL(ctx context.Context, merchantID uuid.UUID, url string) error
 }
 
 // SecretCipher mengenkripsi secret yang harus bisa dibaca kembali (secret HMAC webhook).

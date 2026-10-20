@@ -15,6 +15,7 @@ import (
 	"github.com/itujun/paysim-backend/internal/handler/http/response"
 	"github.com/itujun/paysim-backend/internal/middleware"
 	"github.com/itujun/paysim-backend/internal/usecase/admin"
+	"github.com/itujun/paysim-backend/internal/usecase/refund"
 )
 
 type AdminService interface {
@@ -23,6 +24,7 @@ type AdminService interface {
 	ListTransactions(ctx context.Context, in admin.TransactionsInput) (admin.TransactionsResult, error)
 	ListWebhooks(ctx context.Context, in admin.WebhooksInput) (admin.WebhooksResult, error)
 	RetryWebhook(ctx context.Context, id uuid.UUID) (domain.WebhookLog, error)
+	ListRefunds(ctx context.Context, merchantID *uuid.UUID, in refund.QueryInput) (refund.ListResult, error)
 }
 
 type AdminHandler struct {
@@ -343,4 +345,25 @@ func (h *AdminHandler) RetryWebhook(c *gin.Context) {
 		zap.String("admin_id", p.UserID.String()), zap.String("webhook_id", w.ID.String()), zap.Int("attempt_count", w.AttemptCount))
 	c.Header("Cache-Control", "no-store")
 	response.Data(c, http.StatusOK, toAdminWebhookResponse(w, ""))
+}
+
+// ListRefunds godoc: GET /api/admin/refunds?status=&merchant_id=&limit=&cursor= — semua refund
+// (termasuk gagal) lintas merchant.
+func (h *AdminHandler) ListRefunds(c *gin.Context) {
+	limit, ok := parseLimit(c)
+	if !ok {
+		return
+	}
+	merchantID, ok := queryUUID(c, "merchant_id")
+	if !ok {
+		return
+	}
+	res, err := h.svc.ListRefunds(c.Request.Context(), merchantID, refund.QueryInput{
+		Status: c.Query("status"), Limit: limit, Cursor: c.Query("cursor"),
+	})
+	if err != nil {
+		writeAdminError(c, err)
+		return
+	}
+	writeRefundList(c, res)
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/itujun/paysim-backend/internal/domain"
 	"github.com/itujun/paysim-backend/internal/usecase/keyset"
+	"github.com/itujun/paysim-backend/internal/usecase/refund"
 )
 
 // ErrWebhookNotFound → 404.
@@ -117,4 +118,10 @@ func (s *Service) RetryWebhook(ctx context.Context, id uuid.UUID) (domain.Webhoo
 	}
 	s.notifier.Notify()
 	return w, nil
+}
+
+// ListRefunds: semua refund (termasuk gagal) lintas merchant, opsional per merchant — aturan
+// validasi sama dengan riwayat refund merchant.
+func (s *Service) ListRefunds(ctx context.Context, merchantID *uuid.UUID, in refund.QueryInput) (refund.ListResult, error) {
+	return refund.Query(ctx, s.refunds, merchantID, in)
 }

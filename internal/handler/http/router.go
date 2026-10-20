@@ -42,7 +42,7 @@ type RouterDeps struct {
 
 // RateLimits: batas per endpoint sensitif (config.RateLimitConfig).
 type RateLimits struct {
-	Register, Login, LoginEmail, Refresh, Logout, Transfer, Topup, SimulatedTopup, PaymentCreate, Checkout, WebhookSecret, Refund, AdminWrite domain.RateLimit
+	Register, Login, LoginEmail, Refresh, Logout, Transfer, Topup, SimulatedTopup, PaymentCreate, Checkout, WebhookSecret, APIKey, MerchantSettings, Refund, AdminWrite domain.RateLimit
 }
 
 // Nama policy rate limit: bagian key Redis (ratelimit:{nama}:{subjek}) & header RateLimit-Policy.
@@ -61,6 +61,8 @@ const (
 	rlWebhookSecret  = "merchant.webhook_secret" // rotasi secret: jarang, dibatasi ketat
 	rlRefund         = "refund.create"           // per merchant, berbagi antara API key & dashboard
 	rlAdminWrite     = "admin.write"             // per admin: aksi tulis panel admin
+	rlAPIKey         = "merchant.api_key"        // rotasi API key: jarang, dibatasi ketat
+	rlMerchantConfig = "merchant.settings"       // ubah callback URL
 )
 
 // Nama endpoint di key Idempotency (idempotency:{user_id}:{endpoint}:{key}) — bagian dari
@@ -199,10 +201,14 @@ func NewRouter(d RouterDeps) *gin.Engine {
 	{
 		merchantGroup.GET("/profile", d.Payment.MerchantProfile)
 		merchantGroup.GET("/payments", d.Payment.ListMerchantPayments)
+		merchantGroup.GET("/refunds", d.Refund.List)
 		merchantGroup.POST("/payments", createPayment...)
 		merchantGroup.POST("/payments/:id/refund", createRefund...)
 		merchantGroup.POST("/webhook-secret/rotate", byUser(rlWebhookSecret, d.RateLimits.WebhookSecret),
 			d.Merchant.RotateWebhookSecret)
+		merchantGroup.POST("/api-key/rotate", byUser(rlAPIKey, d.RateLimits.APIKey), d.Merchant.RotateAPIKey)
+		merchantGroup.PATCH("/callback-url", byUser(rlMerchantConfig, d.RateLimits.MerchantSettings),
+			d.Merchant.UpdateCallbackURL)
 	}
 
 	// Panel admin (US5.1/5.2/5.5): hanya role admin. Baca tanpa rate limit; tulis dibatasi per admin.
@@ -214,6 +220,7 @@ func NewRouter(d RouterDeps) *gin.Engine {
 		adminGroup.GET("/transactions", d.Admin.ListTransactions)
 		adminGroup.GET("/webhooks", d.Admin.ListWebhooks)
 		adminGroup.POST("/webhooks/:id/retry", adminWrite, d.Admin.RetryWebhook)
+		adminGroup.GET("/refunds", d.Admin.ListRefunds)
 	}
 
 	return r

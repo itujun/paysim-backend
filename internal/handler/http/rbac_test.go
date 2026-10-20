@@ -97,6 +97,9 @@ var routePolicy = map[string]access{
 	"GET /api/payments/:id":                    userOnly.exemptLimit("baca, halaman checkout"),
 	"POST /api/payments/:id/pay":               userOnly.limited(rlCheckout),
 	"POST /api/merchant/webhook-secret/rotate": merchantOnly.limited(rlWebhookSecret),
+	"POST /api/merchant/api-key/rotate":        merchantOnly.limited(rlAPIKey),
+	"GET /api/merchant/refunds":                merchantOnly.exemptLimit("baca"),
+	"PATCH /api/merchant/callback-url":         merchantOnly.limited(rlMerchantConfig),
 	// Refund: dua pintu, satu jatah per merchant.
 	"POST /api/payments/:id/refund":          merchantKey.limited(rlRefund),
 	"POST /api/merchant/payments/:id/refund": merchantOnly.limited(rlRefund),
@@ -105,6 +108,7 @@ var routePolicy = map[string]access{
 	"PATCH /api/admin/users/:id/status":  adminOnly.limited(rlAdminWrite),
 	"GET /api/admin/transactions":        adminOnly.exemptLimit("baca, panel admin"),
 	"GET /api/admin/webhooks":            adminOnly.exemptLimit("baca, panel admin"),
+	"GET /api/admin/refunds":             adminOnly.exemptLimit("baca, panel admin"),
 	"POST /api/admin/webhooks/:id/retry": adminOnly.limited(rlAdminWrite),
 }
 

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -28,6 +27,7 @@ type Deps struct {
 	Users    domain.UserRepository
 	Accounts domain.AccountRepository
 	Reader   domain.AdminReader
+	Refunds  domain.RefundReader
 	Notifier Notifier         // nil = tanpa pembangun (dispatcher tetap polling)
 	Now      func() time.Time // nil = time.Now
 }
@@ -36,6 +36,7 @@ type Service struct {
 	users    domain.UserRepository
 	accounts domain.AccountRepository
 	reader   domain.AdminReader
+	refunds  domain.RefundReader
 	notifier Notifier
 	now      func() time.Time
 }
@@ -45,7 +46,7 @@ type noopNotifier struct{}
 func (noopNotifier) Notify() {}
 
 func NewService(d Deps) *Service {
-	s := &Service{users: d.Users, accounts: d.Accounts, reader: d.Reader, notifier: d.Notifier, now: d.Now}
+	s := &Service{users: d.Users, accounts: d.Accounts, reader: d.Reader, refunds: d.Refunds, notifier: d.Notifier, now: d.Now}
 	if s.notifier == nil {
 		s.notifier = noopNotifier{}
 	}
@@ -120,18 +121,10 @@ func (s *Service) SetActive(ctx context.Context, userID uuid.UUID, active bool) 
 
 // applyPage memvalidasi limit & cursor halaman (dipakai semua daftar admin).
 func applyPage(limit *int, after **domain.Cursor, inLimit *int, cursor string) error {
-	if inLimit != nil {
-		if *inLimit < 1 || *inLimit > MaxListLimit {
-			return domain.Invalid("limit", "harus antara 1 dan %d", MaxListLimit)
-		}
-		*limit = *inLimit
+	n, c, err := keyset.ParsePage(inLimit, cursor, DefaultListLimit, MaxListLimit)
+	if err != nil {
+		return err
 	}
-	if cursor = strings.TrimSpace(cursor); cursor != "" {
-		c, err := keyset.Decode(cursor)
-		if err != nil {
-			return err
-		}
-		*after = &c
-	}
+	*limit, *after = n, c
 	return nil
 }

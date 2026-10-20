@@ -60,12 +60,10 @@ func (s *Service) ListTransactions(ctx context.Context, in HistoryInput) (Histor
 
 // historyFilter memvalidasi input → filter repository. Error pertama yang ditemukan dikembalikan.
 func historyFilter(in HistoryInput) (domain.TransactionFilter, error) {
-	f := domain.TransactionFilter{Limit: DefaultHistoryLimit, From: in.From, To: in.To}
-	if in.Limit != nil {
-		if *in.Limit < 1 || *in.Limit > MaxHistoryLimit {
-			return f, domain.Invalid("limit", "harus antara 1 dan %d", MaxHistoryLimit)
-		}
-		f.Limit = *in.Limit
+	f := domain.TransactionFilter{From: in.From, To: in.To}
+	var err error
+	if f.Limit, f.After, err = keyset.ParsePage(in.Limit, in.Cursor, DefaultHistoryLimit, MaxHistoryLimit); err != nil {
+		return f, err
 	}
 	for _, t := range in.Types {
 		// Tipe milik merchant (payment_in, refund_out) tidak pernah ada di wallet: ditolak agar
@@ -79,13 +77,6 @@ func historyFilter(in HistoryInput) (domain.TransactionFilter, error) {
 	}
 	if in.From != nil && in.To != nil && !in.From.Before(*in.To) {
 		return f, domain.Invalid("from", "harus sebelum to")
-	}
-	if in.Cursor != "" {
-		c, err := keyset.Decode(in.Cursor)
-		if err != nil {
-			return f, err
-		}
-		f.After = &c
 	}
 	return f, nil
 }

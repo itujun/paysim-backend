@@ -121,6 +121,39 @@ func RunPaymentRepoContract(t *testing.T, factory func(t *testing.T) PaymentFixt
 		}
 	})
 
+	t.Run("API key & callback: key lama tidak lagi ditemukan, callback baru terbaca", func(t *testing.T) {
+		f := factory(t)
+		m, oldKey := f.SeedMerchant(t)
+		bystander, bystanderKey := f.SeedMerchant(t)
+		newHash := randtoken.Hash(randtoken.New("psk_sb_"))
+		if err := f.Settings.SetAPIKeyHash(ctx, m.ID, newHash); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Merchants.GetByAPIKeyHash(ctx, randtoken.Hash(oldKey)); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("key lama: %v; want ErrNotFound", err)
+		}
+		if got, err := f.Merchants.GetByAPIKeyHash(ctx, newHash); err != nil || got.ID != m.ID {
+			t.Errorf("key baru: %v %v", got.ID, err)
+		}
+		if err := f.Settings.SetCallbackURL(ctx, m.ID, "https://baru.test/hook"); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := f.Merchants.GetByUserID(ctx, m.UserID); got.CallbackURL != "https://baru.test/hook" {
+			t.Errorf("callback = %q", got.CallbackURL)
+		}
+		// Merchant lain tidak tersentuh (UPDATE wajib per baris).
+		if got, err := f.Merchants.GetByAPIKeyHash(ctx, randtoken.Hash(bystanderKey)); err != nil || got.ID != bystander.ID || got.CallbackURL != bystander.CallbackURL {
+			t.Errorf("merchant lain ikut berubah: %+v %v", got, err)
+		}
+		asing := uuid.Must(uuid.NewV7())
+		if err := f.Settings.SetAPIKeyHash(ctx, asing, newHash+"x"); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("api key merchant asing: %v", err)
+		}
+		if err := f.Settings.SetCallbackURL(ctx, asing, "https://x.test"); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("callback merchant asing: %v", err)
+		}
+	})
+
 	t.Run("webhook secret dari register tersimpan", func(t *testing.T) {
 		f := factory(t)
 		enc := []byte{9, 8, 7}

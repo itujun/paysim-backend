@@ -84,11 +84,26 @@ var _ domain.MerchantSettingsRepository = MerchantRepository{}
 
 func (r MerchantRepository) SetWebhookSecret(ctx context.Context, merchantID uuid.UUID, enc []byte) error {
 	n, err := r.q.UpdateMerchantWebhookSecret(ctx, sqlcgen.UpdateMerchantWebhookSecretParams{ID: merchantID, WebhookSecretEnc: enc})
+	return updatedOne("set webhook secret", merchantID, n, err)
+}
+
+func (r MerchantRepository) SetAPIKeyHash(ctx context.Context, merchantID uuid.UUID, hash string) error {
+	n, err := r.q.UpdateMerchantAPIKeyHash(ctx, sqlcgen.UpdateMerchantAPIKeyHashParams{ID: merchantID, ApiKeyHash: hash})
+	return updatedOne("set api key", merchantID, n, err)
+}
+
+func (r MerchantRepository) SetCallbackURL(ctx context.Context, merchantID uuid.UUID, url string) error {
+	n, err := r.q.UpdateMerchantCallbackURL(ctx, sqlcgen.UpdateMerchantCallbackURLParams{ID: merchantID, CallbackUrl: url})
+	return updatedOne("set callback url", merchantID, n, err)
+}
+
+// updatedOne: hasil UPDATE satu baris merchant — 0 baris = ErrNotFound.
+func updatedOne(op string, merchantID uuid.UUID, n int64, err error) error {
 	if err != nil {
-		return fmt.Errorf("postgres: set webhook secret: %w", err)
+		return fmt.Errorf("postgres: %s: %w", op, err)
 	}
 	if n == 0 {
-		return fmt.Errorf("postgres: set webhook secret merchant %s: %w", merchantID, domain.ErrNotFound)
+		return fmt.Errorf("postgres: %s merchant %s: %w", op, merchantID, domain.ErrNotFound)
 	}
 	return nil
 }

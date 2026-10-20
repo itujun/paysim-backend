@@ -54,3 +54,27 @@ func TestPage(t *testing.T) {
 		t.Errorf("kosong: %d %q", len(page), next)
 	}
 }
+
+func TestParsePage(t *testing.T) {
+	ptr := func(n int) *int { return &n }
+	if n, c, err := ParsePage(nil, "  ", 20, 100); err != nil || n != 20 || c != nil {
+		t.Fatalf("default: %d %v %v", n, c, err)
+	}
+	want := domain.Cursor{CreatedAt: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), ID: uuid.Must(uuid.NewV7())}
+	n, c, err := ParsePage(ptr(100), Encode(want), 20, 100)
+	if err != nil || n != 100 || c == nil || !c.CreatedAt.Equal(want.CreatedAt) || c.ID != want.ID {
+		t.Fatalf("batas atas + cursor: %d %v %v", n, c, err)
+	}
+	for name, tc := range map[string]struct {
+		limit  *int
+		cursor string
+		field  string
+	}{
+		"limit 0": {ptr(0), "", "limit"}, "limit 101": {ptr(101), "", "limit"}, "cursor rusak": {nil, "!!", "cursor"},
+	} {
+		var ve *domain.ValidationError
+		if _, _, err := ParsePage(tc.limit, tc.cursor, 20, 100); !errors.As(err, &ve) || ve.Field != tc.field {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

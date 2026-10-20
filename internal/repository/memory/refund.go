@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -77,4 +78,34 @@ func (l *Ledger) RefundsOf(paymentRequestID uuid.UUID) []domain.Refund {
 		}
 	}
 	return out
+}
+
+// RefundRepository: riwayat refund (setara query ListRefunds: JOIN merchant & invoice).
+type RefundRepository struct{ l *Ledger }
+
+var _ domain.RefundReader = RefundRepository{}
+
+func (l *Ledger) Refunds() RefundRepository { return RefundRepository{l: l} }
+
+func (r RefundRepository) ListRefunds(ctx context.Context, f domain.RefundFilter) ([]domain.RefundListItem, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if f.Limit <= 0 {
+		return nil, fmt.Errorf("memory: list refunds: limit %d tidak valid", f.Limit)
+	}
+	r.l.mu.Lock()
+	defer r.l.mu.Unlock()
+	var out []domain.RefundListItem
+	for _, rf := range r.l.refunds {
+		if f.MerchantID != nil && rf.MerchantID != *f.MerchantID || f.Status != nil && rf.Status != *f.Status {
+			continue
+		}
+		out = append(out, domain.RefundListItem{
+			Refund:             rf,
+			MerchantName:       r.l.merchants[rf.MerchantID].BusinessName,
+			PaymentDescription: r.l.payments[rf.PaymentRequestID].Description,
+		})
+	}
+	return newestFirst(out, func(x domain.RefundListItem) (time.Time, uuid.UUID) { return x.ProcessedAt, x.ID }, f.After, f.Limit), nil
 }

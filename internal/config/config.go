@@ -98,11 +98,13 @@ type RateLimitConfig struct {
 	SimulatedTopup Rate `env:"RATE_LIMIT_TOPUP_SIMULATED" envDefault:"10/1m"` // per user
 	// Per merchant, berbagi jatah antara Payment API (API key) & dashboard (JWT). Longgar: satu
 	// invoice per pesanan pelanggan; hanya meredam integrasi yang loop.
-	PaymentCreate Rate `env:"RATE_LIMIT_PAYMENT_CREATE" envDefault:"60/1m"`
-	Checkout      Rate `env:"RATE_LIMIT_CHECKOUT" envDefault:"20/1m"`      // per user, setara transfer
-	WebhookSecret Rate `env:"RATE_LIMIT_WEBHOOK_SECRET" envDefault:"5/1h"` // per merchant, rotasi secret
-	Refund        Rate `env:"RATE_LIMIT_REFUND" envDefault:"30/1m"`        // per merchant, dua pintu berbagi
-	AdminWrite    Rate `env:"RATE_LIMIT_ADMIN_WRITE" envDefault:"60/1m"`   // per admin: aksi tulis panel
+	PaymentCreate    Rate `env:"RATE_LIMIT_PAYMENT_CREATE" envDefault:"60/1m"`
+	Checkout         Rate `env:"RATE_LIMIT_CHECKOUT" envDefault:"20/1m"`          // per user, setara transfer
+	WebhookSecret    Rate `env:"RATE_LIMIT_WEBHOOK_SECRET" envDefault:"5/1h"`     // per merchant, rotasi secret
+	APIKey           Rate `env:"RATE_LIMIT_API_KEY" envDefault:"5/1h"`            // per merchant, rotasi API key
+	MerchantSettings Rate `env:"RATE_LIMIT_MERCHANT_SETTINGS" envDefault:"30/1h"` // per merchant, ubah callback URL
+	Refund           Rate `env:"RATE_LIMIT_REFUND" envDefault:"30/1m"`            // per merchant, dua pintu berbagi
+	AdminWrite       Rate `env:"RATE_LIMIT_ADMIN_WRITE" envDefault:"60/1m"`       // per admin: aksi tulis panel
 }
 
 // Rate = Limit request per Period. Bentuk field sama dengan domain.RateLimit (bisa dikonversi

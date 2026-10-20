@@ -72,6 +72,13 @@ MUTATIONS=(
 	"admin-webhook-status|db/queries/admin.sql|s/\(sqlc\.narg\(status\)::text IS NULL OR w\.status = sqlc\.narg\(status\)\)/(sqlc.narg(status)::text IS NULL OR true)/|TestAdminRepoContract_Postgres/ListWebhooks"
 	"account-role|db/queries/users.sql|s/OR u\.role = sqlc\.narg\(role\)\)/OR true)/|TestAccountRepoContract_Postgres/ListAccounts"
 	"account-cursor-inklusif|db/queries/users.sql|s/\(u\.created_at, u\.id\) < \(/(u.created_at, u.id) <= (/|TestAccountRepoContract_Postgres/ListAccounts"
+	# Pengaturan merchant (US5.3): UPDATE per baris; riwayat refund (US5.4): filter merchant,
+	# keyset eksklusif, filter status.
+	"merchant-apikey-semua|db/queries/merchants.sql|s/UPDATE merchants SET api_key_hash = \\\$2, updated_at = now\\(\\) WHERE id = \\\$1;/UPDATE merchants SET api_key_hash = \\\$2, updated_at = now() WHERE id = \\\$1 OR true;/|TestPaymentRepoContract_Postgres/API_key"
+	"merchant-callback-semua|db/queries/merchants.sql|s/UPDATE merchants SET callback_url = \\\$2, updated_at = now\\(\\) WHERE id = \\\$1;/UPDATE merchants SET callback_url = \\\$2, updated_at = now() WHERE id = \\\$1 OR true;/|TestPaymentRepoContract_Postgres/API_key"
+	"refund-list-tanpa-merchant|db/queries/refunds.sql|s/OR r\\.merchant_id = sqlc\\.narg\\(merchant_id\\)\\)/OR true OR r.merchant_id = sqlc.narg(merchant_id))/|TestRefundListContract_Postgres"
+	"refund-list-cursor-inklusif|db/queries/refunds.sql|s/\\(r\\.processed_at, r\\.id\\) < \\(/(r.processed_at, r.id) <= (/|TestRefundListContract_Postgres"
+	"refund-list-status|db/queries/refunds.sql|s/OR r\\.status = sqlc\\.narg\\(status\\)\\)/OR true OR r.status = sqlc.narg(status))/|TestRefundListContract_Postgres"
 	# EKUIVALEN: ESCAPE '\' = escape default LIKE di Postgres; dipertahankan agar eksplisit (repo
 	# meng-escape %, _ dan \ dengan backslash — dikunci contract "wildcard dicocokkan apa adanya").
 	"account-like-escape|db/queries/users.sql|s/ LIKE \@email_pattern ESCAPE '\\\\'/ LIKE \@email_pattern/|TestAccountRepoContract_Postgres/ListAccounts|equiv"

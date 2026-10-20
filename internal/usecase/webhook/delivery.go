@@ -1,3 +1,5 @@
+// Package webhook berisi pengiriman webhook keluar PaySim → merchant (T2.7–T2.8): outbox,
+// tanda tangan, retry. Secret per merchant dikelola usecase merchant.
 package webhook
 
 import (

@@ -10,6 +10,7 @@ import (
 
 	"github.com/itujun/paysim-backend/internal/domain"
 	"github.com/itujun/paysim-backend/internal/repository/memory"
+	"github.com/itujun/paysim-backend/internal/usecase/apikey"
 	"github.com/itujun/paysim-backend/pkg/randtoken"
 	"github.com/itujun/paysim-backend/pkg/secretbox"
 )
@@ -152,7 +153,7 @@ func TestRegisterMerchant_Success(t *testing.T) {
 	if res.Merchant.UserID != res.User.ID || res.Merchant.BusinessName != "Toko Maju" {
 		t.Errorf("merchant salah: %+v", res.Merchant)
 	}
-	if !strings.HasPrefix(res.APIKey, apiKeyPrefix) {
+	if !strings.HasPrefix(res.APIKey, apikey.Prefix) {
 		t.Errorf("API key tanpa prefix: %q", res.APIKey)
 	}
 	// Yang tersimpan hanya hash; hash harus cocok dengan plaintext yang dikembalikan.

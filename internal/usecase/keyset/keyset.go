@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -48,4 +49,24 @@ func Page[T any](rows []T, limit int, key func(T) domain.Cursor) ([]T, string) {
 	}
 	page := rows[:limit]
 	return page, Encode(key(page[limit-1]))
+}
+
+// ParsePage memvalidasi parameter halaman dari klien: limit nil = def, di luar 1..max → 400
+// "limit"; cursor "" = halaman pertama, rusak → 400 "cursor". Satu aturan untuk semua daftar.
+func ParsePage(limit *int, cursor string, def, max int) (int, *domain.Cursor, error) {
+	n := def
+	if limit != nil {
+		if *limit < 1 || *limit > max {
+			return 0, nil, domain.Invalid("limit", "harus antara 1 dan %d", max)
+		}
+		n = *limit
+	}
+	if cursor = strings.TrimSpace(cursor); cursor == "" {
+		return n, nil, nil
+	}
+	c, err := Decode(cursor)
+	if err != nil {
+		return 0, nil, err
+	}
+	return n, &c, nil
 }

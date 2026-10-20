@@ -6,12 +6,9 @@ import (
 	"strings"
 
 	"github.com/itujun/paysim-backend/internal/domain"
+	"github.com/itujun/paysim-backend/internal/usecase/apikey"
 	"github.com/itujun/paysim-backend/internal/usecase/webhooksecret"
-	"github.com/itujun/paysim-backend/pkg/randtoken"
 )
-
-// apiKeyPrefix menandai API key sandbox PaySim — mudah dikenali bila bocor di log/repo.
-const apiKeyPrefix = "psk_sb_"
 
 type RegisterUserInput struct {
 	Email    string
@@ -70,13 +67,13 @@ func (s *Service) RegisterMerchant(ctx context.Context, in RegisterMerchantInput
 	if err != nil {
 		return nil, err
 	}
-	apiKey := randtoken.New(apiKeyPrefix)
+	apiKey, apiKeyHash := apikey.New()
 	secret, enc, err := webhooksecret.New(s.secrets)
 	if err != nil {
 		return nil, err
 	}
 	u := &domain.User{Email: email, PasswordHash: hash, Role: domain.RoleMerchant}
-	m := &domain.Merchant{BusinessName: name, APIKeyHash: randtoken.Hash(apiKey), CallbackURL: callback, WebhookSecretEnc: enc}
+	m := &domain.Merchant{BusinessName: name, APIKeyHash: apiKeyHash, CallbackURL: callback, WebhookSecretEnc: enc}
 	if err := s.users.CreateWithMerchant(ctx, u, m); err != nil {
 		return nil, err
 	}

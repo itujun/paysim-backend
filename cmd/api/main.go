@@ -24,6 +24,7 @@ import (
 	"github.com/itujun/paysim-backend/internal/repository/redis"
 	"github.com/itujun/paysim-backend/internal/usecase/admin"
 	"github.com/itujun/paysim-backend/internal/usecase/auth"
+	"github.com/itujun/paysim-backend/internal/usecase/merchant"
 	"github.com/itujun/paysim-backend/internal/usecase/payment"
 	"github.com/itujun/paysim-backend/internal/usecase/refund"
 	"github.com/itujun/paysim-backend/internal/usecase/wallet"
@@ -117,8 +118,9 @@ func run() error {
 		Tx:        postgres.NewTxManager(pool),
 	}, payment.Config{RequireHTTPSCallback: cfg.App.IsProduction()})
 
-	refundSvc := refund.NewService(refund.Deps{Merchants: merchants, Tx: postgres.NewTxManager(pool), Notifier: webhookSignal})
-	webhookSvc := webhook.NewService(webhook.Deps{Merchants: merchants, Settings: merchants, Secrets: secrets})
+	refundSvc := refund.NewService(refund.Deps{Merchants: merchants, Refunds: postgres.NewRefundRepository(pool), Tx: postgres.NewTxManager(pool), Notifier: webhookSignal})
+	merchantSvc := merchant.NewService(merchant.Deps{Merchants: merchants, Settings: merchants, Secrets: secrets},
+		merchant.Config{RequireHTTPSCallback: cfg.App.IsProduction()})
 
 	if cfg.App.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)
@@ -133,11 +135,11 @@ func run() error {
 		Auth:     httphandler.NewAuthHandler(authSvc, httphandler.CookieConfig{Secure: cfg.App.SecureCookies()}),
 		Wallet:   httphandler.NewWalletHandler(walletSvc),
 		Payment:  httphandler.NewPaymentHandler(paymentSvc, cfg.App.PublicURL),
-		Merchant: httphandler.NewMerchantHandler(webhookSvc),
+		Merchant: httphandler.NewMerchantHandler(merchantSvc),
 		Refund:   httphandler.NewRefundHandler(refundSvc),
 		Admin: httphandler.NewAdminHandler(admin.NewService(admin.Deps{
 			Users: postgres.NewUserRepository(pool), Accounts: postgres.NewUserRepository(pool),
-			Reader: postgres.NewAdminRepository(pool), Notifier: webhookSignal,
+			Reader: postgres.NewAdminRepository(pool), Refunds: postgres.NewRefundRepository(pool), Notifier: webhookSignal,
 		}), log),
 		Merchants:      merchants,
 		Webhook:        httphandler.NewWebhookHandler(walletSvc),
@@ -157,19 +159,21 @@ func run() error {
 			Logger:       log,
 		}),
 		RateLimits: httphandler.RateLimits{
-			Register:       domain.RateLimit(cfg.RateLimit.Register),
-			Login:          domain.RateLimit(cfg.RateLimit.Login),
-			LoginEmail:     domain.RateLimit(cfg.RateLimit.LoginEmail),
-			Refresh:        domain.RateLimit(cfg.RateLimit.Refresh),
-			Logout:         domain.RateLimit(cfg.RateLimit.Logout),
-			Transfer:       domain.RateLimit(cfg.RateLimit.Transfer),
-			Topup:          domain.RateLimit(cfg.RateLimit.Topup),
-			SimulatedTopup: domain.RateLimit(cfg.RateLimit.SimulatedTopup),
-			PaymentCreate:  domain.RateLimit(cfg.RateLimit.PaymentCreate),
-			Checkout:       domain.RateLimit(cfg.RateLimit.Checkout),
-			WebhookSecret:  domain.RateLimit(cfg.RateLimit.WebhookSecret),
-			Refund:         domain.RateLimit(cfg.RateLimit.Refund),
-			AdminWrite:     domain.RateLimit(cfg.RateLimit.AdminWrite),
+			Register:         domain.RateLimit(cfg.RateLimit.Register),
+			Login:            domain.RateLimit(cfg.RateLimit.Login),
+			LoginEmail:       domain.RateLimit(cfg.RateLimit.LoginEmail),
+			Refresh:          domain.RateLimit(cfg.RateLimit.Refresh),
+			Logout:           domain.RateLimit(cfg.RateLimit.Logout),
+			Transfer:         domain.RateLimit(cfg.RateLimit.Transfer),
+			Topup:            domain.RateLimit(cfg.RateLimit.Topup),
+			SimulatedTopup:   domain.RateLimit(cfg.RateLimit.SimulatedTopup),
+			PaymentCreate:    domain.RateLimit(cfg.RateLimit.PaymentCreate),
+			Checkout:         domain.RateLimit(cfg.RateLimit.Checkout),
+			WebhookSecret:    domain.RateLimit(cfg.RateLimit.WebhookSecret),
+			Refund:           domain.RateLimit(cfg.RateLimit.Refund),
+			AdminWrite:       domain.RateLimit(cfg.RateLimit.AdminWrite),
+			APIKey:           domain.RateLimit(cfg.RateLimit.APIKey),
+			MerchantSettings: domain.RateLimit(cfg.RateLimit.MerchantSettings),
 		},
 	})
 

@@ -115,3 +115,12 @@ func TestUserRepository_AdminContract(t *testing.T) {
 		}}
 	})
 }
+
+func TestLedger_RefundListContract(t *testing.T) {
+	repotest.RunRefundListContract(t, func(*testing.T) repotest.RefundListFixture {
+		l := memory.NewLedger()
+		return repotest.RefundListFixture{Tx: l, Refunds: l.Refunds(), Payment: repotest.PaymentFixture{
+			Users: memory.NewUserRepository(l), Merchants: l.Merchants(), Payments: l.PaymentRequests(), Settings: l.Merchants(),
+		}}
+	})
+}

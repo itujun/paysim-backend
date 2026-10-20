@@ -36,3 +36,12 @@ FOR NO KEY UPDATE OF m;
 
 -- name: UpdateMerchantBalance :execrows
 UPDATE merchants SET balance = $2, updated_at = now() WHERE id = $1;
+
+-- Rotasi API key (dashboard): hash lama langsung tidak cocok lagi dengan key mana pun.
+-- name: UpdateMerchantAPIKeyHash :execrows
+UPDATE merchants SET api_key_hash = $2, updated_at = now() WHERE id = $1;
+
+-- Callback default merchant: berlaku untuk invoice BARU (invoice & event webhook menyimpan
+-- callback/target-nya sendiri saat dibuat).
+-- name: UpdateMerchantCallbackURL :execrows
+UPDATE merchants SET callback_url = $2, updated_at = now() WHERE id = $1;
