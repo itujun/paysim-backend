@@ -339,6 +339,8 @@ CREATE TABLE transactions (
 CREATE INDEX idx_transactions_wallet_id ON transactions(wallet_id, created_at DESC);
 CREATE INDEX idx_transactions_merchant_id ON transactions(merchant_id, created_at DESC);
 CREATE INDEX idx_transactions_reference_id ON transactions(reference_id);
+-- 000014 (panel admin T3.10): seluruh ledger terbaru dulu, keyset tanpa filter pemilik.
+CREATE INDEX idx_transactions_created_at ON transactions(created_at DESC, id DESC);
 
 CREATE TABLE refunds (
     id UUID PRIMARY KEY DEFAULT uuidv7(),
@@ -352,7 +354,11 @@ CREATE TABLE refunds (
     processed_at TIMESTAMPTZ
 );
 CREATE INDEX idx_refunds_payment_request_id ON refunds(payment_request_id);
-CREATE INDEX idx_refunds_merchant_id ON refunds(merchant_id);
+-- 000015 (riwayat refund US5.4 + admin): keyset (processed_at, id) — menggantikan
+-- idx_refunds_merchant_id. Kolom refunds yang berlaku: lihat db/migrations/000012 (status
+-- succeeded/failed tanpa pending, failure_code, reference_id UNIQUE).
+CREATE INDEX idx_refunds_merchant_processed ON refunds(merchant_id, processed_at DESC, id DESC);
+CREATE INDEX idx_refunds_processed ON refunds(processed_at DESC, id DESC);
 
 CREATE TABLE webhook_logs (
     id UUID PRIMARY KEY DEFAULT uuidv7(),
@@ -372,6 +378,9 @@ CREATE INDEX idx_webhook_logs_merchant_id ON webhook_logs(merchant_id);
 CREATE INDEX idx_webhook_logs_status ON webhook_logs(status);
 CREATE INDEX idx_webhook_logs_next_retry_at
     ON webhook_logs(next_retry_at) WHERE status = 'retrying';
+-- Skema webhook_logs yang berlaku (payment_request_id, lease klaim, last_error, delivered_at)
+-- ada di db/migrations/000011; 000013 = (payment_request_id, created_at DESC) untuk ringkasan
+-- webhook per invoice; 000014 = (created_at DESC, id DESC) untuk daftar admin.
 ```
 
 ## 5. Strategi Konkurensi & Locking
@@ -494,8 +503,13 @@ Mengikuti dependency foreign key, sesuai konvensi `golang-migrate`. Migrasi yang
 8. `000008_add_topups_source` ✅ — T1.16 (top-up simulasi memakai tabel `topups`; sisipan)
 9. `000009_create_payment_requests` ✅ — T2.1, sekaligus `fk_transactions_payment_request`, `chk_transactions_payment_request` (entri payment/refund ⇔ menunjuk invoice), dan UNIQUE parsial `uq_transactions_payment_request_type` (maks. satu entri per invoice per tipe)
 10. `000010_add_merchants_webhook_secret` ✅ — T2.6, `merchants.webhook_secret_enc BYTEA` (nullable, terenkripsi AES-256-GCM)
-11. `000011_create_webhook_logs` — T2.7 (dikerjakan sebelum refund)
+11. `000011_create_webhook_logs` ✅ — T2.7 (dikerjakan sebelum refund)
 12. `000012_create_refunds` ✅ — T2.9 (+ `uq_webhook_logs_payment_event` dipersempit ke `payment.succeeded`)
+13. `000013_add_webhook_logs_payment_index` ✅ — T3.7, ringkasan webhook terbaru per invoice (daftar invoice merchant)
+14. `000014_add_admin_listing_indexes` ✅ — T3.10, daftar admin seluruh ledger & webhook (keyset `created_at, id`)
+15. `000015_add_refunds_listing_indexes` ✅ — riwayat refund merchant & admin (keyset `processed_at, id`), menggantikan `idx_refunds_merchant_id`
+
+**Sumber kebenaran skema = file di `db/migrations`** (sqlc juga membacanya). DDL di Bagian 4 adalah rancangan awal + catatan perubahan; bila berbeda, migrasi yang berlaku.
 
 ## 8. Langkah Selanjutnya
 
