@@ -43,3 +43,5 @@ coverage.txt
 *.code-workspace
 .idea/
 *.iml
+# Hasil load test lokal (scripts/loadtest.sh) — ringkasan terdokumentasi di docs/loadtest.md
+loadtest/results/

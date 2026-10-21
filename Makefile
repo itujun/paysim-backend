@@ -12,7 +12,7 @@ SQLC ?= go tool sqlc
 SWAG_FLAGS := -g cmd/api/main.go -d ./ --parseInternal --exclude ./bin,./db,./deploy,./scripts --outputTypes json,yaml --quiet
 APIDOCS := internal/apidocs
 
-.PHONY: help infra-up infra-down obs-up obs-down run test test-integration coverage mutate-sql lint build docker-build migrate-up migrate-down migrate-new sqlc docs docs-check
+.PHONY: help infra-up infra-down obs-up obs-down run test test-integration coverage mutate-sql lint build docker-build migrate-up migrate-down migrate-new sqlc docs docs-check loadtest
 
 help: ## Tampilkan daftar perintah
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -40,6 +40,9 @@ test-integration: ## Integration test PostgreSQL asli (testcontainers, butuh Doc
 
 coverage: ## Coverage gabungan unit + integration per paket + cek ambang (butuh Docker)
 	./scripts/coverage.sh
+
+loadtest: ## Load test k6 + rekonsiliasi ledger (server: RATE_LIMIT_ENABLED=false, lihat docs/loadtest.md)
+	./scripts/loadtest.sh
 
 mutate-sql: ## Mutation test SQL ke PostgreSQL asli (butuh Docker): make mutate-sql [only=nama]
 	./scripts/mutate-sql.sh $(only)

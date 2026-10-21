@@ -11,3 +11,4 @@ tmp
 *.out
 coverage.txt
 docker-compose*.yml
+loadtest

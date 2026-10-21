@@ -62,6 +62,7 @@ Jalankan `make help` untuk daftar lengkap.
 | `make lint` | golangci-lint |
 | `make build` | build binary ke `bin/` |
 | `make docs` | generate spec OpenAPI dari anotasi handler → `internal/apidocs` |
+| `make loadtest` | load/concurrency test k6 + rekonsiliasi ledger — skenario & hasil di [docs/loadtest.md](docs/loadtest.md) |
 | `make migrate-new name=create_xxx` | buat file migrasi baru |
 | `make migrate-down` | rollback 1 migrasi |
 
