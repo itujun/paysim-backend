@@ -14,7 +14,9 @@ import (
 )
 
 type RouterDeps struct {
-	Logger         *zap.Logger
+	Logger *zap.Logger
+	// Metrics (opsional): middleware RED Prometheus, dipasang paling luar. nil = tanpa metrik (test).
+	Metrics        gin.HandlerFunc
 	RequestTimeout time.Duration // 0 = tanpa deadline (dipakai di test)
 	Health         *HealthHandler
 	Auth           *AuthHandler
@@ -98,6 +100,9 @@ func NewRouter(d RouterDeps) *gin.Engine {
 	}
 	byIP := func(name string, l domain.RateLimit) gin.HandlerFunc { return limit(name, l, middleware.ByClientIP) }
 	byUser := func(name string, l domain.RateLimit) gin.HandlerFunc { return limit(name, l, middleware.ByUser) }
+	if d.Metrics != nil {
+		r.Use(d.Metrics) // paling luar: panic yang diubah Recovery jadi 500 ikut terukur sebagai 500
+	}
 	r.Use(
 		middleware.RequestID(),
 		middleware.Logger(d.Logger),

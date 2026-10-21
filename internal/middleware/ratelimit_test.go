@@ -29,6 +29,7 @@ var twoPerHour = domain.RateLimit{Limit: 2, Period: time.Hour}
 // rlHarness: router dengan tiga rule (per IP, per user, per email login) di depan handler yang
 // menghitung eksekusi dan membalas status dari ?code= (default 200).
 type rlHarness struct {
+	rl     *RateLimiter
 	router *gin.Engine
 	calls  atomic.Int32
 	logs   *observer.ObservedLogs
@@ -77,7 +78,7 @@ func newRLHarness(t *testing.T, cfg RateLimitConfig) *rlHarness {
 	r.POST("/login", rl.Limit(RateLimitRule{
 		Name: "t.email", Limit: twoPerHour, By: ByLoginEmail, CountOnly: CountOnlyStatus(http.StatusUnauthorized),
 	}), handler)
-	h.router = r
+	h.router, h.rl = r, rl
 	return h
 }
 
@@ -299,6 +300,9 @@ func TestRateLimit_StoreDownFallsBackToLocalLimit(t *testing.T) {
 	store := &flakyStore{inner: memory.NewRateLimiter(nil)}
 	store.fail.Store(true)
 	h := newRLHarness(t, RateLimitConfig{Enabled: true, Store: store, BreakerCooldown: 200 * time.Millisecond})
+	if h.rl.Degraded() {
+		t.Fatal("Degraded sebelum gangguan")
+	}
 
 	codes := []int{}
 	for range 3 {
@@ -312,6 +316,9 @@ func TestRateLimit_StoreDownFallsBackToLocalLimit(t *testing.T) {
 	}
 	if n := h.logs.FilterLevelExact(zapcore.ErrorLevel).Len(); n != 1 {
 		t.Errorf("log ERROR %d; want tepat 1 per gangguan", n)
+	}
+	if !h.rl.Degraded() {
+		t.Error("Degraded = false saat Redis mati (gauge metrik)")
 	}
 
 	// Refund login sukses diarahkan ke limiter yang menghabiskan jatahnya (lokal).
@@ -331,6 +338,9 @@ func TestRateLimit_StoreDownFallsBackToLocalLimit(t *testing.T) {
 	}
 	if h.logs.FilterMessageSnippet("pulih").Len() != 1 {
 		t.Error("pemulihan store tidak dicatat")
+	}
+	if h.rl.Degraded() {
+		t.Error("Degraded tetap true setelah store pulih")
 	}
 	// Probe sukses menutup breaker: semua request berikutnya kembali ke store.
 	for range 3 {

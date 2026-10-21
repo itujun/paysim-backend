@@ -32,3 +32,15 @@ SET status = @status, next_retry_at = @next_retry_at, last_attempted_at = @last_
     response_status_code = @response_status_code, last_error = @last_error, delivered_at = @delivered_at,
     updated_at = now()
 WHERE id = @id AND attempt_count = @attempt_count;
+
+-- Backlog outbox untuk metrik (dibaca tiap scrape): memakai index parsial idx_webhook_logs_due.
+-- due = jatuh tempo tetapi belum diklaim (antrean dispatcher), scheduled = menunggu retry atau
+-- sedang dikirim (lease). oldest_due_age_seconds = umur event jatuh tempo tertua (0 bila tidak ada):
+-- naik terus = dispatcher macet.
+-- name: WebhookBacklog :one
+SELECT count(*) FILTER (WHERE next_retry_at <= sqlc.arg(now)::timestamptz) AS due,
+    count(*) FILTER (WHERE next_retry_at > sqlc.arg(now)::timestamptz) AS scheduled,
+    COALESCE(EXTRACT(EPOCH FROM sqlc.arg(now)::timestamptz - min(next_retry_at) FILTER (WHERE next_retry_at <= sqlc.arg(now)::timestamptz)), 0)::float8
+        AS oldest_due_age_seconds
+FROM webhook_logs
+WHERE status IN ('pending', 'retrying');

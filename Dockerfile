@@ -18,5 +18,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/paysim-api /paysim-api
 EXPOSE 8080
+# /metrics (METRICS_ADDR=:9091) — hanya untuk Prometheus di network internal, jangan dipublish.
+EXPOSE 9091
 USER nonroot:nonroot
 ENTRYPOINT ["/paysim-api"]

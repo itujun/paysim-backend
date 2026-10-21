@@ -80,6 +80,9 @@ func TestLoad_Defaults(t *testing.T) {
 	if m := cfg.Midtrans; m.Env != MidtransSandbox || m.IsProduction() || m.Timeout != 8*time.Second || m.NotificationURL != "" || m.FinishURL != "" {
 		t.Errorf("default midtrans tidak sesuai: %+v", m)
 	}
+	if cfg.Metrics.Addr != "127.0.0.1:9091" {
+		t.Errorf("METRICS_ADDR default = %q; want loopback 127.0.0.1:9091", cfg.Metrics.Addr)
+	}
 }
 
 func TestLoad_MidtransValid(t *testing.T) {
@@ -128,6 +131,10 @@ func TestLoad_FailFast(t *testing.T) {
 		{"webhook secret key bukan base64", map[string]string{"WEBHOOK_SECRET_KEY": "bukan-base64!"}},
 		{"webhook secret key 16 byte", map[string]string{"WEBHOOK_SECRET_KEY": "AAECAwQFBgcICQoLDA0ODw=="}},
 		{"webhook timeout nol", map[string]string{"WEBHOOK_TIMEOUT": "0s"}},
+		{"metrics addr tanpa port", map[string]string{"METRICS_ADDR": "127.0.0.1"}},
+		{"metrics addr port bukan angka", map[string]string{"METRICS_ADDR": ":metrics"}},
+		{"metrics addr port 0", map[string]string{"METRICS_ADDR": ":0"}},
+		{"metrics addr = HTTP_PORT", map[string]string{"METRICS_ADDR": ":8080"}},
 		{"webhook timeout > 30s", map[string]string{"WEBHOOK_TIMEOUT": "31s"}},
 		{"webhook max attempts nol", map[string]string{"WEBHOOK_MAX_ATTEMPTS": "0"}},
 		{"webhook workers nol", map[string]string{"WEBHOOK_WORKERS": "0"}},
@@ -273,5 +280,19 @@ func TestWarnings_WebhookPrivateTargetsInProduction(t *testing.T) {
 	}
 	if w := cfg.Warnings(); len(w) != 1 || !strings.Contains(w[0], "WEBHOOK_ALLOW_PRIVATE_TARGETS") {
 		t.Errorf("Warnings = %v", w)
+	}
+}
+
+func TestLoad_MetricsAddr(t *testing.T) {
+	for _, addr := range []string{":9091", "0.0.0.0:9100", "[::1]:9091"} {
+		setRequired(t)
+		t.Setenv("METRICS_ADDR", addr)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("METRICS_ADDR %q: %v", addr, err)
+		}
+		if cfg.Metrics.Addr != addr {
+			t.Errorf("METRICS_ADDR %q → %q", addr, cfg.Metrics.Addr)
+		}
 	}
 }

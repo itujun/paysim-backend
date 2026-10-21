@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -35,6 +36,15 @@ type Config struct {
 	RateLimit   RateLimitConfig
 	Worker      WorkerConfig
 	Webhook     WebhookConfig
+	Metrics     MetricsConfig
+}
+
+// MetricsConfig: endpoint /metrics Prometheus (T4.4) di listener TERPISAH dari API publik.
+type MetricsConfig struct {
+	// Addr host:port listener metrik. Default loopback (aman bila proses jalan langsung di VPS).
+	// Di container: ":9091" TANPA `ports:` — hanya Prometheus di network compose yang menjangkau,
+	// dan reverse proxy tidak pernah meneruskannya. Selalu aktif (kosong = default).
+	Addr string `env:"METRICS_ADDR" envDefault:"127.0.0.1:9091"`
 }
 
 // WebhookConfig: webhook keluar PaySim → merchant.
@@ -305,6 +315,11 @@ func (c *Config) validate() error {
 			u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			errs = append(errs, errors.New("PUBLIC_APP_URL harus URL absolut http(s):// tanpa query/fragment"))
 		}
+	}
+	if _, port, err := net.SplitHostPort(c.Metrics.Addr); err != nil {
+		errs = append(errs, errors.New("METRICS_ADDR harus host:port, mis. 127.0.0.1:9091 atau :9091"))
+	} else if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 || p == c.HTTP.Port {
+		errs = append(errs, errors.New("METRICS_ADDR: port harus 1-65535 dan beda dengan HTTP_PORT"))
 	}
 	errs = append(errs, c.HTTP.validateTrustedProxies(c.App.IsProduction())...)
 	errs = append(errs, c.Midtrans.validate(c.HTTP.RequestTimeout)...)

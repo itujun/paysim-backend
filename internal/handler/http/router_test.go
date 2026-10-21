@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/itujun/paysim-backend/internal/handler/http/response"
 	"github.com/itujun/paysim-backend/internal/middleware"
+	"github.com/itujun/paysim-backend/internal/observability"
 )
 
 type pingerFunc func(ctx context.Context) error
@@ -96,5 +98,25 @@ func TestErrorFormat(t *testing.T) {
 				t.Errorf("error body = %+v", env.Error)
 			}
 		})
+	}
+}
+
+// Middleware metrik terpasang paling luar di router asli: route terdaftar tercatat dengan
+// template-nya, NoRoute sebagai "unmatched" — status = yang benar-benar dikirim ke klien.
+func TestRouter_MetricsMiddleware(t *testing.T) {
+	m := observability.New()
+	r := NewRouter(RouterDeps{Logger: zap.NewNop(), Health: NewHealthHandler(nil), Metrics: m.HTTP()})
+	do(t, r, http.MethodGet, "/api/health/live")
+	do(t, r, http.MethodGet, "/api/tidak-ada/123")
+
+	w := httptest.NewRecorder()
+	m.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	for _, want := range []string{
+		`paysim_http_requests_total{method="GET",route="/api/health/live",status="200"} 1`,
+		`paysim_http_requests_total{method="GET",route="unmatched",status="404"} 1`,
+	} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("tidak ada %q", want)
+		}
 	}
 }

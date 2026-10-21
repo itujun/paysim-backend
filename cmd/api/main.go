@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -19,6 +20,7 @@ import (
 	"github.com/itujun/paysim-backend/internal/external/webhookhttp"
 	httphandler "github.com/itujun/paysim-backend/internal/handler/http"
 	"github.com/itujun/paysim-backend/internal/middleware"
+	"github.com/itujun/paysim-backend/internal/observability"
 	"github.com/itujun/paysim-backend/internal/repository/memory"
 	"github.com/itujun/paysim-backend/internal/repository/postgres"
 	"github.com/itujun/paysim-backend/internal/repository/redis"
@@ -62,17 +64,24 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := postgres.NewPool(ctx, cfg.Postgres)
+	// Metrik (T4.4): satu registry; komponen lain hanya menerima hook/tracer/decorator.
+	metrics := observability.New()
+	redis.SetLogger(log) // log internal go-redis → zap (sebelum client dibuat)
+
+	pool, err := postgres.NewPool(ctx, cfg.Postgres, postgres.WithTracer(metrics.PGTracer()))
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
+	metrics.RegisterPGPool(pool.Stat)
 
 	rdb, err := redis.NewClient(ctx, cfg.Redis)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rdb.Close() }()
+	rdb.AddHook(metrics.RedisHook())
+	metrics.RegisterRedisPool(rdb.PoolStats)
 
 	// Wiring dependency: repository → usecase → handler (arah dependency ke dalam).
 	tokens := accesstoken.NewManager(cfg.Auth.JWTSecret, cfg.Auth.JWTIssuer, cfg.Auth.AccessTTL)
@@ -80,10 +89,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	hasher := password.NewHasher(password.DefaultParams, 0, password.WithWaitObserver(metrics.HashWaitObserver()))
+	metrics.RegisterHasher(hasher)
 	authSvc, err := auth.NewService(auth.Deps{
 		Users:         postgres.NewUserRepository(pool),
 		RefreshTokens: postgres.NewRefreshTokenRepository(pool),
-		Hasher:        password.NewHasher(password.DefaultParams, 0),
+		Hasher:        hasher,
 		Tokens:        tokens,
 		Secrets:       secrets,
 	}, auth.Config{
@@ -125,8 +136,17 @@ func run() error {
 	if cfg.App.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)
 	}
+	rateLimiter := middleware.NewRateLimiter(middleware.RateLimitConfig{
+		Enabled:      cfg.RateLimit.Enabled,
+		Store:        redis.NewRateLimiter(rdb),
+		Fallback:     memory.NewRateLimiter(nil), // Redis gagal/lambat → batas tetap berlaku per proses
+		StoreTimeout: cfg.RateLimit.RedisTimeout,
+		Logger:       log,
+	})
+	metrics.RegisterRateLimiter(rateLimiter.Degraded)
 	router := httphandler.NewRouter(httphandler.RouterDeps{
 		Logger:         log,
+		Metrics:        metrics.HTTP(),
 		RequestTimeout: cfg.HTTP.RequestTimeout,
 		Health: httphandler.NewHealthHandler(map[string]httphandler.Pinger{
 			"postgres": pool,
@@ -151,13 +171,7 @@ func run() error {
 			CompletedTTL:  cfg.Idempotency.CompletedTTL,
 		},
 		TrustedProxies: cfg.HTTP.TrustedProxies,
-		RateLimiter: middleware.NewRateLimiter(middleware.RateLimitConfig{
-			Enabled:      cfg.RateLimit.Enabled,
-			Store:        redis.NewRateLimiter(rdb),
-			Fallback:     memory.NewRateLimiter(nil), // Redis gagal/lambat → batas tetap berlaku per proses
-			StoreTimeout: cfg.RateLimit.RedisTimeout,
-			Logger:       log,
-		}),
+		RateLimiter:    rateLimiter,
 		RateLimits: httphandler.RateLimits{
 			Register:         domain.RateLimit(cfg.RateLimit.Register),
 			Login:            domain.RateLimit(cfg.RateLimit.Login),
@@ -185,21 +199,27 @@ func run() error {
 		workers.Wait()
 	}()
 	workers.Go(func() {
-		worker.Run(ctx, log, worker.PaymentExpiry(paymentSvc, log, cfg.Worker.PaymentExpiryInterval, cfg.Worker.PaymentExpiryBatch))
+		worker.Run(ctx, log, metrics.InstrumentJob(
+			worker.PaymentExpiry(paymentSvc, log, cfg.Worker.PaymentExpiryInterval, cfg.Worker.PaymentExpiryBatch)))
+	})
+	webhookRepo := postgres.NewWebhookDeliveryRepository(pool)
+	metrics.RegisterWebhookBacklog(func(ctx context.Context) (observability.WebhookBacklog, error) {
+		b, err := webhookRepo.Backlog(ctx, time.Now())
+		return observability.WebhookBacklog(b), err
 	})
 	deliverer := webhook.NewDeliverer(webhook.DeliveryDeps{
-		Repo: postgres.NewWebhookDeliveryRepository(pool),
-		Sender: webhookhttp.New(webhookhttp.Config{
+		Repo: metrics.WebhookRepo(webhookRepo),
+		Sender: metrics.WebhookSender(webhookhttp.New(webhookhttp.Config{
 			Timeout: cfg.Webhook.Timeout, AllowPrivate: cfg.Webhook.AllowPrivateTargets,
-		}),
+		})),
 		Secrets: secrets,
 		Policy:  domain.RetryPolicy{MaxAttempts: cfg.Webhook.MaxAttempts, Base: cfg.Webhook.RetryBase, Jitter: 0.2},
 		Lease:   cfg.Webhook.Lease(),
 	})
 	workers.Go(func() {
-		worker.Run(ctx, log, worker.WebhookDispatch(deliverer, log, webhookSignal, worker.WebhookDispatchConfig{
+		worker.Run(ctx, log, metrics.InstrumentJob(worker.WebhookDispatch(deliverer, log, webhookSignal, worker.WebhookDispatchConfig{
 			Interval: cfg.Webhook.PollInterval, Workers: cfg.Webhook.Workers, Timeout: cfg.Webhook.RunTimeout(),
-		}))
+		})))
 	})
 
 	srv := &http.Server{
@@ -210,25 +230,32 @@ func run() error {
 		IdleTimeout:  cfg.HTTP.IdleTimeout,
 	}
 
-	serverErr := make(chan error, 1)
-	go func() {
-		log.Info("http server started", zap.String("addr", srv.Addr), zap.String("env", cfg.App.Env))
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			serverErr <- err
+	// Listener metrik terpisah (METRICS_ADDR): tidak lewat router publik — tanpa rate limit/log
+	// request, tetap bisa di-scrape saat API penuh, dan tidak pernah diteruskan reverse proxy.
+	metricsSrv := metrics.Server(cfg.Metrics.Addr)
+
+	serverErr := make(chan error, 2)
+	serve := func(name string, s *http.Server) {
+		log.Info(name+" server started", zap.String("addr", s.Addr), zap.String("env", cfg.App.Env))
+		if err := s.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErr <- fmt.Errorf("%s server: %w", name, err)
 		}
-		close(serverErr)
-	}()
+	}
+	go serve("http", srv)
+	go serve("metrics", metricsSrv)
 
 	select {
 	case err := <-serverErr:
-		return fmt.Errorf("http server: %w", err)
+		return err
 	case <-ctx.Done():
 		log.Info("shutdown signal received, draining connections")
 	}
 
-	// Context baru: ctx utama sudah dibatalkan, shutdown butuh tenggat sendiri.
+	// Context baru: ctx utama sudah dibatalkan, shutdown butuh tenggat sendiri. Metrik ditutup
+	// terakhir agar scrape selama draining masih melihat request yang sedang diselesaikan.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
 	defer cancel()
+	defer func() { _ = metricsSrv.Shutdown(shutdownCtx) }()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("http server shutdown: %w", err)
 	}

@@ -165,3 +165,29 @@ func (q *Queries) SaveWebhookResult(ctx context.Context, arg SaveWebhookResultPa
 	}
 	return result.RowsAffected(), nil
 }
+
+const webhookBacklog = `-- name: WebhookBacklog :one
+SELECT count(*) FILTER (WHERE next_retry_at <= $1::timestamptz) AS due,
+    count(*) FILTER (WHERE next_retry_at > $1::timestamptz) AS scheduled,
+    COALESCE(EXTRACT(EPOCH FROM $1::timestamptz - min(next_retry_at) FILTER (WHERE next_retry_at <= $1::timestamptz)), 0)::float8
+        AS oldest_due_age_seconds
+FROM webhook_logs
+WHERE status IN ('pending', 'retrying')
+`
+
+type WebhookBacklogRow struct {
+	Due                 int64
+	Scheduled           int64
+	OldestDueAgeSeconds float64
+}
+
+// Backlog outbox untuk metrik (dibaca tiap scrape): memakai index parsial idx_webhook_logs_due.
+// due = jatuh tempo tetapi belum diklaim (antrean dispatcher), scheduled = menunggu retry atau
+// sedang dikirim (lease). oldest_due_age_seconds = umur event jatuh tempo tertua (0 bila tidak ada):
+// naik terus = dispatcher macet.
+func (q *Queries) WebhookBacklog(ctx context.Context, now time.Time) (WebhookBacklogRow, error) {
+	row := q.db.QueryRow(ctx, webhookBacklog, now)
+	var i WebhookBacklogRow
+	err := row.Scan(&i.Due, &i.Scheduled, &i.OldestDueAgeSeconds)
+	return i, err
+}

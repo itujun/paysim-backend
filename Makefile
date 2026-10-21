@@ -8,7 +8,7 @@ GOLANGCI_LINT_VERSION := v2.14.0
 GOLANGCI_LINT := $(CURDIR)/bin/golangci-lint-$(GOLANGCI_LINT_VERSION)
 SQLC ?= go tool sqlc
 
-.PHONY: help infra-up infra-down run test test-integration coverage mutate-sql lint build docker-build migrate-up migrate-down migrate-new sqlc
+.PHONY: help infra-up infra-down obs-up obs-down run test test-integration coverage mutate-sql lint build docker-build migrate-up migrate-down migrate-new sqlc
 
 help: ## Tampilkan daftar perintah
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -18,6 +18,12 @@ infra-up: ## Jalankan postgres + redis
 
 infra-down: ## Hentikan semua container
 	docker compose down
+
+obs-up: ## Jalankan Prometheus (:9090) + Grafana (:3000) — dashboard PaySim ter-provision
+	docker compose --profile observability up -d prometheus grafana
+
+obs-down: ## Hentikan Prometheus + Grafana
+	docker compose --profile observability stop prometheus grafana
 
 run: ## Jalankan API di host
 	go run ./cmd/api

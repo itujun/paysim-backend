@@ -158,6 +158,10 @@ func (rl *RateLimiter) Limit(rule RateLimitRule) gin.HandlerFunc {
 	}
 }
 
+// Degraded: true selama store (Redis) dianggap terganggu dan limit memakai limiter lokal per
+// proses — sejak kegagalan pertama sampai satu panggilan store berhasil lagi. Dibaca metrik.
+func (rl *RateLimiter) Degraded() bool { return rl.degraded.Load() }
+
 // allow: store dulu (dibatasi StoreTimeout), fallback lokal bila gagal atau breaker terbuka.
 // Error hanya dikembalikan bila ctx request sendiri selesai, atau fallback ikut gagal.
 func (rl *RateLimiter) allow(c *gin.Context, key string, l domain.RateLimit) (domain.RateLimitDecision, domain.RateLimiter, error) {

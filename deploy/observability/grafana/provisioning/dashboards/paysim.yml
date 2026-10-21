@@ -1,0 +1,9 @@
+apiVersion: 1
+providers:
+  - name: paysim
+    folder: PaySim
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false # sumber kebenaran = file JSON di repo, bukan klik di UI
+    options:
+      path: /var/lib/grafana/dashboards

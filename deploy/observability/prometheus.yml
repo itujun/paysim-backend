@@ -1,0 +1,16 @@
+# Prometheus dev lokal (compose profile "observability"). Endpoint /metrics PaySim ada di listener
+# terpisah (METRICS_ADDR) yang tidak dipublish ke host dan tidak diteruskan Caddy.
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+scrape_configs:
+  - job_name: paysim-api
+    static_configs:
+      # Full stack compose: container api, network internal compose (tanpa `ports:`).
+      - targets: ["api:9091"]
+        labels: { mode: compose }
+      # API dijalankan di host (`make run`) — lihat METRICS_ADDR di .env.example. Target yang
+      # tidak aktif terlihat up=0; panel dashboard hanya membaca target yang hidup.
+      - targets: ["host.docker.internal:9091"]
+        labels: { mode: host }

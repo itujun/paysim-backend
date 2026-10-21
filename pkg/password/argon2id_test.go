@@ -177,6 +177,43 @@ func TestSemaphore_NeverExceedsCapacity(t *testing.T) {
 	}
 }
 
+// Observer menerima lama antre slot — termasuk antrean yang berakhir karena deadline — dan
+// InUse/Capacity melaporkan semaphore yang sama.
+func TestWaitObserver_ReportsQueueTime(t *testing.T) {
+	var (
+		mu    sync.Mutex
+		waits []time.Duration
+	)
+	h := NewHasher(fastParams, 1, WithWaitObserver(func(d time.Duration) {
+		mu.Lock()
+		waits = append(waits, d)
+		mu.Unlock()
+	}))
+	if h.InUse() != 0 || h.Capacity() != 1 {
+		t.Fatalf("awal: in use %d, capacity %d", h.InUse(), h.Capacity())
+	}
+	h.sem <- struct{}{} // slot penuh
+	if h.InUse() != 1 {
+		t.Fatalf("in use = %d; want 1", h.InUse())
+	}
+	short, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer cancel()
+	if _, err := h.Hash(short, "pw"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+	h.release()
+	_ = mustHash(t, h, "pw")
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(waits) != 2 || waits[0] < 30*time.Millisecond || waits[1] >= 30*time.Millisecond {
+		t.Fatalf("waits = %v; want [≥30ms (antre sampai deadline), <30ms (slot kosong)]", waits)
+	}
+	if h.InUse() != 0 {
+		t.Fatalf("slot bocor: %d", h.InUse())
+	}
+}
+
 func TestNewHasher_DefaultCapacity(t *testing.T) {
 	if got, want := cap(NewHasher(fastParams, 0).sem), runtime.GOMAXPROCS(0); got != want {
 		t.Fatalf("kapasitas default = %d; want GOMAXPROCS %d", got, want)

@@ -6,13 +6,23 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/itujun/paysim-backend/internal/config"
 )
 
+// PoolOption mengatur pool opsional saat dibuat.
+type PoolOption func(*pgxpool.Config)
+
+// WithTracer: tracer pgx (query, dan acquire pool bila tracer juga pgxpool.AcquireTracer) —
+// metrik dipasang dari luar tanpa repository bergantung pada library metrik.
+func WithTracer(t pgx.QueryTracer) PoolOption {
+	return func(c *pgxpool.Config) { c.ConnConfig.Tracer = t }
+}
+
 // NewPool membuat connection pool pgx dan memastikan database bisa dijangkau.
-func NewPool(ctx context.Context, cfg config.PostgresConfig) (*pgxpool.Pool, error) {
+func NewPool(ctx context.Context, cfg config.PostgresConfig, opts ...PoolOption) (*pgxpool.Pool, error) {
 	poolCfg, err := pgxpool.ParseConfig(cfg.URL)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: parse DATABASE_URL: %w", err)
@@ -20,6 +30,9 @@ func NewPool(ctx context.Context, cfg config.PostgresConfig) (*pgxpool.Pool, err
 	poolCfg.MaxConns = cfg.MaxConns
 	poolCfg.MinConns = cfg.MinConns
 	poolCfg.MaxConnIdleTime = 5 * time.Minute
+	for _, o := range opts {
+		o(poolCfg)
+	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {

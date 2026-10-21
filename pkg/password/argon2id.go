@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -48,21 +49,38 @@ var b64 = base64.RawStdEncoding
 // vektor DoS memori. Dengan batas, request ke-(kapasitas+1) mengantre sampai slot
 // kosong atau ctx-nya selesai.
 type Hasher struct {
-	p     Params
-	sem   chan struct{}
-	idKey func(password, salt []byte, time, memory uint32, threads uint8, keyLen uint32) []byte // diganti di test
+	p      Params
+	sem    chan struct{}
+	idKey  func(password, salt []byte, time, memory uint32, threads uint8, keyLen uint32) []byte // diganti di test
+	onWait func(time.Duration)
 }
+
+// Option mengatur Hasher opsional (mis. observer metrik) tanpa mengubah tanda tangan NewHasher.
+type Option func(*Hasher)
+
+// WithWaitObserver: fn menerima lama menunggu slot semaphore setiap Hash/Verify — termasuk yang
+// berakhir karena ctx selesai (antrean tetap terjadi). Dipakai metrik (observability), bukan
+// logika; package ini tidak bergantung pada library metrik.
+func WithWaitObserver(fn func(time.Duration)) Option { return func(h *Hasher) { h.onWait = fn } }
 
 // NewHasher: maxConcurrent ≤ 0 → runtime.GOMAXPROCS(0). Argon2id (p=1) memakai satu core
 // penuh per hashing, jadi melebihi jumlah CPU hanya menambah antrean di scheduler sekaligus RAM.
 // GOMAXPROCS (bukan NumCPU) karena sejak Go 1.25 ia mengikuti limit CPU cgroup container,
 // sedangkan NumCPU selalu melaporkan CPU mesin host.
-func NewHasher(p Params, maxConcurrent int) *Hasher {
+func NewHasher(p Params, maxConcurrent int, opts ...Option) *Hasher {
 	if maxConcurrent <= 0 {
 		maxConcurrent = runtime.GOMAXPROCS(0)
 	}
-	return &Hasher{p: p, sem: make(chan struct{}, maxConcurrent), idKey: argon2.IDKey}
+	h := &Hasher{p: p, sem: make(chan struct{}, maxConcurrent), idKey: argon2.IDKey}
+	for _, o := range opts {
+		o(h)
+	}
+	return h
 }
+
+// InUse: slot yang sedang menghitung hash. Capacity: jumlah slot. Dibaca metrik saat scrape.
+func (h *Hasher) InUse() int    { return len(h.sem) }
+func (h *Hasher) Capacity() int { return cap(h.sem) }
 
 // Hash membuat hash PHC dengan salt acak baru — password sama menghasilkan hash berbeda.
 // Mengembalikan ctx.Err() jika ctx selesai saat masih mengantre.
@@ -103,6 +121,9 @@ func (h *Hasher) acquire(ctx context.Context) error {
 	// selesai harus selalu menang (request sudah ditinggal client).
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if h.onWait != nil {
+		defer func(start time.Time) { h.onWait(time.Since(start)) }(time.Now())
 	}
 	select {
 	case h.sem <- struct{}{}:

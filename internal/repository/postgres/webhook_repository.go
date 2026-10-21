@@ -89,3 +89,21 @@ func (r WebhookDeliveryRepository) SaveResult(ctx context.Context, w domain.Webh
 	}
 	return nil
 }
+
+// WebhookBacklog: ukuran antrean outbox saat ini (metrik T4.4, dibaca tiap scrape).
+type WebhookBacklog struct {
+	Due          int64         // jatuh tempo, belum diklaim dispatcher
+	Scheduled    int64         // menunggu jadwal retry atau sedang dikirim (lease)
+	OldestDueAge time.Duration // umur event jatuh tempo tertua; 0 bila tidak ada
+}
+
+func (r WebhookDeliveryRepository) Backlog(ctx context.Context, now time.Time) (WebhookBacklog, error) {
+	row, err := r.q.WebhookBacklog(ctx, now)
+	if err != nil {
+		return WebhookBacklog{}, fmt.Errorf("postgres: webhook backlog: %w", err)
+	}
+	return WebhookBacklog{
+		Due: row.Due, Scheduled: row.Scheduled,
+		OldestDueAge: time.Duration(row.OldestDueAgeSeconds * float64(time.Second)),
+	}, nil
+}
