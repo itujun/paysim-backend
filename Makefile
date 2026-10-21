@@ -60,8 +60,8 @@ build: ## Build binary ke bin/
 docker-build: ## Build image Docker
 	docker build -t paysim-backend:local .
 
-migrate-up: ## Terapkan semua migrasi
-	migrate -path $(MIGRATIONS) -database "$(DATABASE_URL)" up
+migrate-up: ## Terapkan semua migrasi (binary yang sama dengan image: migrasi ter-embed)
+	go run ./cmd/migrate up
 
 migrate-down: ## Rollback 1 migrasi terakhir
 	migrate -path $(MIGRATIONS) -database "$(DATABASE_URL)" down 1

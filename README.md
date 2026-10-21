@@ -66,6 +66,26 @@ Jalankan `make help` untuk daftar lengkap.
 | `make migrate-new name=create_xxx` | buat file migrasi baru |
 | `make migrate-down` | rollback 1 migrasi |
 
+## Image Container
+
+CI mem-push image ke **GHCR** setelah semua job hijau di `main` (PR hanya build + smoke test):
+
+```
+ghcr.io/itujun/paysim-backend:sha-<commit 40 hex>   # immutable — dipakai deploy, rollback = sha sebelumnya
+ghcr.io/itujun/paysim-backend:main                  # penunjuk bergerak (untuk manusia, bukan deploy)
+ghcr.io/itujun/paysim-backend:1.2.3                 # saat tag git v1.2.3
+```
+
+Multi-arch (amd64 + arm64), distroless non-root, disertai SBOM + attestation provenance (`gh attestation verify oci://ghcr.io/itujun/paysim-backend:sha-… -R itujun/paysim-backend`). Isinya tiga binary:
+
+| Binary | Fungsi |
+|---|---|
+| `/paysim-api` (default) | HTTP API + worker; versi (sha) tercatat di log startup |
+| `/paysim-migrate up` | migrasi ter-embed — langkah deploy **sebelum** API baru; hanya butuh `DATABASE_URL`; gagal → deploy berhenti, API lama tetap jalan |
+| `/paysim-admin -email …` | buat akun admin: `printf '%s\n' "$PW" \| docker exec -i paysim-api /paysim-admin -email admin@…` |
+
+Sebelum push, CI menjalankan image itu lewat compose (migrasi ke Postgres kosong → API ready → versi = commit) dan `govulncheck`.
+
 ## Struktur
 
 ```

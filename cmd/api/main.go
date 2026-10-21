@@ -38,6 +38,10 @@ import (
 	"github.com/itujun/paysim-backend/pkg/secretbox"
 )
 
+// version: sha commit image (Dockerfile: -ldflags "-X main.version=…"); build lokal = "dev".
+// Dicatat saat startup agar log menunjukkan versi persis yang sedang berjalan.
+var version = "dev"
+
 // Info umum OpenAPI (swag). Spec dihasilkan `make docs` ke internal/apidocs; kecocokan route ⇔
 // spec dikunci TestAPIDocs_* di internal/handler/http.
 //
@@ -288,7 +292,7 @@ func run() error {
 
 	serverErr := make(chan error, 2)
 	serve := func(name string, s *http.Server) {
-		log.Info(name+" server started", zap.String("addr", s.Addr), zap.String("env", cfg.App.Env))
+		log.Info(name+" server started", zap.String("addr", s.Addr), zap.String("env", cfg.App.Env), zap.String("version", version))
 		if err := s.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serverErr <- fmt.Errorf("%s server: %w", name, err)
 		}

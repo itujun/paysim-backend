@@ -272,6 +272,17 @@ func Load() (*Config, error) {
 	return &cfg, nil
 }
 
+// LoadPostgres membaca hanya konfigurasi PostgreSQL (DATABASE_URL, …) — untuk paysim-migrate,
+// yang tidak boleh gagal start hanya karena secret API (JWT, Midtrans) tidak di-inject ke job migrasi.
+func LoadPostgres() (PostgresConfig, error) {
+	_ = godotenv.Load()
+	var pg PostgresConfig
+	if err := env.Parse(&pg); err != nil {
+		return PostgresConfig{}, fmt.Errorf("config: parse env: %w", err)
+	}
+	return pg, nil
+}
+
 func (c *Config) validate() error {
 	var errs []error
 	if !slices.Contains([]string{EnvDevelopment, EnvProduction, EnvTest}, c.App.Env) {

@@ -40,20 +40,22 @@ services:
       timeout: 3s
       retries: 10
 
+  # Langkah deploy satu kali dari image yang SAMA dengan api (migrasi ter-embed): versi skema
+  # selalu = versi kode, sama dengan production.
   migrate:
-    image: migrate/migrate:v4.18.3
+    image: ${API_IMAGE:-paysim-api:local}
+    build: .
     container_name: paysim-migrate
-    volumes:
-      - ./db/migrations:/migrations:ro
-    command:
-      - -path=/migrations
-      - -database=postgres://${POSTGRES_USER:-paysim}:${POSTGRES_PASSWORD:-paysim}@postgres:5432/${POSTGRES_DB:-paysim}?sslmode=disable
-      - up
+    entrypoint: ["/paysim-migrate", "up"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-paysim}:${POSTGRES_PASSWORD:-paysim}@postgres:5432/${POSTGRES_DB:-paysim}?sslmode=disable
     depends_on:
       postgres:
         condition: service_healthy
 
   api:
+    # API_IMAGE: CI memakai image yang baru di-build (smoke test sebelum push).
+    image: ${API_IMAGE:-paysim-api:local}
     build: .
     container_name: paysim-api
     restart: unless-stopped

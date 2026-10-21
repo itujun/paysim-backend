@@ -296,3 +296,22 @@ func TestLoad_MetricsAddr(t *testing.T) {
 		}
 	}
 }
+
+// paysim-migrate hanya butuh DATABASE_URL: secret API yang tidak di-inject ke job migrasi tidak
+// boleh membuatnya gagal start.
+func TestLoadPostgres_OnlyDatabase(t *testing.T) {
+	isolateEnv(t)
+	t.Setenv("DATABASE_URL", "postgres://u:p@db:5432/x")
+	pg, err := LoadPostgres()
+	if err != nil {
+		t.Fatalf("LoadPostgres tanpa JWT/Midtrans/Redis: %v", err)
+	}
+	if pg.URL != "postgres://u:p@db:5432/x" || pg.MaxConns != 10 {
+		t.Errorf("pg = %+v", pg)
+	}
+
+	isolateEnv(t)
+	if _, err := LoadPostgres(); err == nil {
+		t.Error("DATABASE_URL kosong harus error")
+	}
+}

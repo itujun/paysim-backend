@@ -1,8 +1,8 @@
 //go:build integration
 
 // Package pgtest menyalakan PostgreSQL asli (testcontainers) untuk integration test: satu
-// container per package lewat TestMain, migrasi golang-migrate dari db/migrations dijalankan
-// sekali. Isolasi antar test lewat data unik (user + wallet baru per test), bukan TRUNCATE.
+// container per package lewat TestMain, migrasi ter-embed (db.Migrations, sama dengan binary
+// paysim-migrate di image production) dijalankan sekali. Isolasi antar test lewat data unik (user + wallet baru per test), bukan TRUNCATE.
 //
 // Hanya dikompilasi dengan build tag `integration` (make test-integration), sehingga
 // `make test` tetap cepat dan tanpa Docker.
@@ -10,21 +10,16 @@ package pgtest
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"runtime"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/golang-migrate/migrate/v4"
-	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5" // driver pgx5://
-	_ "github.com/golang-migrate/migrate/v4/source/file"     // source file://
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
+
+	"github.com/itujun/paysim-backend/internal/repository/postgres"
 )
 
 const (
@@ -97,22 +92,8 @@ func start(ctx context.Context) (*pgxpool.Pool, func(), error) {
 	return pool, func() { pool.Close(); terminate() }, nil
 }
 
-// migrateUp menjalankan migrasi yang SAMA dengan production (golang-migrate, db/migrations).
+// migrateUp menjalankan migrasi yang SAMA dengan production (postgres.Migrate, db.Migrations).
 func migrateUp(dsn string) error {
-	m, err := migrate.New("file://"+migrationsDir(), "pgx5://"+strings.TrimPrefix(dsn, "postgres://"))
-	if err != nil {
-		return fmt.Errorf("init migrate: %w", err)
-	}
-	defer func() { _, _ = m.Close() }()
-	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return fmt.Errorf("migrate up: %w", err)
-	}
-	return nil
-}
-
-// migrationsDir: <root repo>/db/migrations, dihitung dari lokasi file ini (tidak bergantung cwd
-// package yang menjalankan test).
-func migrationsDir() string {
-	_, file, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "db", "migrations")
+	_, err := postgres.Migrate(dsn)
+	return err
 }
