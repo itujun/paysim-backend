@@ -53,8 +53,8 @@ func TestLoad_Defaults(t *testing.T) {
 	if cfg.HTTP.RequestTimeout != 10*time.Second {
 		t.Errorf("default request timeout = %v", cfg.HTTP.RequestTimeout)
 	}
-	if cfg.Features.SimulatedTopup || len(cfg.Warnings()) != 0 {
-		t.Errorf("top-up simulasi harus mati secara default: %+v warnings=%v", cfg.Features, cfg.Warnings())
+	if cfg.Features.SimulatedTopup || cfg.Features.APIDocs || len(cfg.Warnings()) != 0 {
+		t.Errorf("fitur opsional (top-up simulasi, API docs) harus mati secara default: %+v warnings=%v", cfg.Features, cfg.Warnings())
 	}
 	if i := cfg.Idempotency; i.ProcessingTTL != 60*time.Second || i.CompletedTTL != 24*time.Hour {
 		t.Errorf("default idempotency tidak sesuai: %+v", i)

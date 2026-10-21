@@ -32,7 +32,10 @@ type access struct {
 func (a access) limited(names ...string) access { a.limits = names; return a }
 func (a access) exemptLimit(why string) access  { a.exempt = why; return a }
 
-const flagSimulatedTopup = "ENABLE_SIMULATED_TOPUP"
+const (
+	flagSimulatedTopup = "ENABLE_SIMULATED_TOPUP"
+	flagAPIDocs        = "ENABLE_API_DOCS"
+)
 
 // apiKeyCaller: nama pemanggil ber-API key merchant di matriks RBAC.
 const apiKeyCaller = "merchant (API key)"
@@ -40,8 +43,8 @@ const apiKeyCaller = "merchant (API key)"
 // routerConfigs: setiap konfigurasi router yang bisa terjadi di deployment. Test kebijakan akses
 // dijalankan untuk semuanya — route ber-flag wajib hilang saat flag mati.
 var routerConfigs = map[string]appOptions{
-	"semua flag menyala": {simulatedTopup: true},
-	"semua flag mati":    {simulatedTopup: false},
+	"semua flag menyala": {simulatedTopup: true, apiDocs: true},
+	"semua flag mati":    {simulatedTopup: false, apiDocs: false},
 }
 
 func (o appOptions) enabled(flag string) bool {
@@ -50,6 +53,8 @@ func (o appOptions) enabled(flag string) bool {
 		return true
 	case flagSimulatedTopup:
 		return o.simulatedTopup
+	case flagAPIDocs:
+		return o.apiDocs
 	}
 	panic("flag tidak dikenal di routePolicy: " + flag)
 }
@@ -67,9 +72,11 @@ var (
 // WAJIB ada di sini — route baru tanpa entri membuat TestRBAC_EveryRouteHasPolicy gagal,
 // sehingga lupa memasang Auth/RequireRole langsung ketahuan saat test, bukan di production.
 var routePolicy = map[string]access{
-	"GET /api/health/live":             public.exemptLimit("probe orkestrator, tanpa I/O"),
-	"GET /api/health/ready":            public.exemptLimit("probe orkestrator; ping DB/Redis dibatasi deadline sendiri"),
-	"GET /api/config":                  public.exemptLimit("tanpa DB, Cache-Control public"), // sinyal fitur untuk frontend, dibaca sebelum login
+	"GET /api/health/live":  public.exemptLimit("probe orkestrator, tanpa I/O"),
+	"GET /api/health/ready": public.exemptLimit("probe orkestrator; ping DB/Redis dibatasi deadline sendiri"),
+	"GET /api/config":       public.exemptLimit("tanpa DB, Cache-Control public"), // sinyal fitur untuk frontend, dibaca sebelum login
+	// Swagger UI + spec: aset statis ter-embed, tanpa I/O & tanpa data pengguna.
+	"GET /api/docs/*file":              access{public: true, flag: flagAPIDocs}.exemptLimit("aset statis ter-embed, tanpa I/O"),
 	"POST /api/auth/register":          public.limited(rlRegister),
 	"POST /api/auth/register/merchant": public.limited(rlRegister), // berbagi jatah dengan register user
 	"POST /api/auth/login":             public.limited(rlLogin, rlLoginEmail),

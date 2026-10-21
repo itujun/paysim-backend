@@ -151,6 +151,10 @@ type FeatureConfig struct {
 	// SimulatedTopup mengaktifkan POST /api/wallet/topup/simulated (top-up tanpa pembayaran,
 	// jalur cadangan demo US2.2). Mati → route tidak didaftarkan sama sekali (404).
 	SimulatedTopup bool `env:"ENABLE_SIMULATED_TOPUP" envDefault:"false"`
+	// APIDocs menyajikan Swagger UI + spec OpenAPI di /api/docs/ (publik, tanpa data pengguna).
+	// Mati → route tidak didaftarkan (404). Dokumentasi bukan rahasia (keamanan tidak bergantung
+	// pada obscurity), tetapi permukaan non-esensial dinyalakan secara sadar per deployment.
+	APIDocs bool `env:"ENABLE_API_DOCS" envDefault:"false"`
 }
 
 type AppConfig struct {

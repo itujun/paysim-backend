@@ -38,6 +38,57 @@ import (
 	"github.com/itujun/paysim-backend/pkg/secretbox"
 )
 
+// Info umum OpenAPI (swag). Spec dihasilkan `make docs` ke internal/apidocs; kecocokan route ⇔
+// spec dikunci TestAPIDocs_* di internal/handler/http.
+//
+//	@title			PaySim API
+//	@version		1.0
+//	@description	Simulasi payment gateway & e-wallet (portofolio).
+//	@description
+//	@description	**Konvensi**
+//	@description	- Uang selalu **string desimal** 2 digit (`"150000.00"`), di request maupun response — number JSON ditolak 400.
+//	@description	- Response resource dibungkus `{ "data": ... }` (daftar: `+ "meta": { "next_cursor" }`, keyset — cursor opaque). Endpoint `/auth/*` mengembalikan objek langsung.
+//	@description	- Error selalu `{ "error": { "code": "KODE_ERROR", "message": "..." } }`; bedakan kasus lewat `code`, bukan `message`.
+//	@description	- Waktu RFC3339 UTC. Filter `from`/`to` wajib RFC3339 dengan offset; `from` inklusif, `to` eksklusif.
+//	@description	- Mutasi uang wajib header `Idempotency-Key` (UUID baru per aksi, dipakai ulang saat retry): key sama + payload beda → 422 `IDEMPOTENCY_KEY_REUSED`, masih diproses → 409 `IDEMPOTENCY_IN_PROGRESS`, hasil yang diputar ulang membawa header `Idempotent-Replayed: true`.
+//	@description	- Rate limit → 429 `RATE_LIMITED` + `Retry-After` (detik); header `RateLimit-Policy` menyebut policy yang berlaku.
+//	@description
+//	@description	**Autentikasi**
+//	@description	- `BearerAuth`: access token JWT 15 menit dari `/auth/login` / `/auth/refresh`. Expired → 401 `ACCESS_TOKEN_EXPIRED` (cukup refresh).
+//	@description	- Refresh token: cookie httpOnly `paysim_refresh` (`Path=/api/auth`, `SameSite=Strict`) — dikirim browser otomatis, tidak bisa diisi lewat Swagger UI.
+//	@description	- `MerchantAPIKey`: Payment API server-to-server, `Authorization: Bearer psk_…` (tampil sekali saat register/rotasi). Jangan dipakai di browser.
+//	@description
+//	@description				**Webhook ke merchant**: header `PaySim-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>." + body)>` dan `PaySim-Event-Id` (dedupe, pengiriman at-least-once).
+//	@BasePath					/api
+//
+//	@tag.name					Auth
+//	@tag.description			Registrasi, login, rotasi refresh token (cookie), logout.
+//	@tag.name					Wallet
+//	@tag.description			Role user: saldo, top-up (Midtrans / simulasi), transfer P2P, riwayat.
+//	@tag.name					Checkout
+//	@tag.description			Role user: halaman bayar invoice (`checkout_url`) dan bayar dengan saldo.
+//	@tag.name					Payment API
+//	@tag.description			Server-to-server merchant (API key): buat invoice & refund.
+//	@tag.name					Merchant
+//	@tag.description			Dashboard merchant (JWT): invoice, refund, saldo, kredensial, callback.
+//	@tag.name					Admin
+//	@tag.description			Panel admin: ledger, webhook, refund, akun.
+//	@tag.name					Webhooks
+//	@tag.description			Notifikasi masuk dari payment gateway (Midtrans).
+//	@tag.name					Config
+//	@tag.description			Fitur opsional yang menyala di deployment ini.
+//	@tag.name					Health
+//	@tag.description			Probe orkestrator.
+//
+//	@securityDefinitions.apikey	BearerAuth
+//	@in							header
+//	@name						Authorization
+//	@description				Access token JWT: `Bearer <access_token>`.
+//
+//	@securityDefinitions.apikey	MerchantAPIKey
+//	@in							header
+//	@name						Authorization
+//	@description				API key merchant: `Bearer psk_…`.
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "fatal: %v\n", err)
@@ -164,6 +215,7 @@ func run() error {
 		Merchants:      merchants,
 		Webhook:        httphandler.NewWebhookHandler(walletSvc),
 		SimulatedTopup: cfg.Features.SimulatedTopup,
+		APIDocs:        cfg.Features.APIDocs,
 		Tokens:         tokens, // instance yang sama dengan penerbit → secret/issuer/TTL pasti konsisten
 		Idempotency: middleware.IdempotencyConfig{
 			Store:         redis.NewIdempotencyStore(rdb),

@@ -78,6 +78,7 @@ services:
       MIDTRANS_TIMEOUT: ${MIDTRANS_TIMEOUT:-8s}
       # Compose = lingkungan dev/demo lokal: top-up simulasi aktif kecuali dimatikan di .env
       ENABLE_SIMULATED_TOPUP: ${ENABLE_SIMULATED_TOPUP:-true}
+      ENABLE_API_DOCS: ${ENABLE_API_DOCS:-true}
       # Dev: API dipublish langsung (tanpa proxy) → kosong. Production (Caddy): CIDR network compose.
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}

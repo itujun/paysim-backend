@@ -23,6 +23,8 @@ make migrate-up          # terapkan migrasi
 make run                 # API di http://localhost:8080
 ```
 
+Dokumentasi API interaktif (Swagger UI, `ENABLE_API_DOCS=true` — aktif di `.env.example` & compose): http://localhost:8080/api/docs/ · spec mentah: `/api/docs/openapi.json`.
+
 Cek kesehatan:
 
 ```bash
@@ -59,6 +61,7 @@ Jalankan `make help` untuk daftar lengkap.
 | `make test` | unit test + race detector |
 | `make lint` | golangci-lint |
 | `make build` | build binary ke `bin/` |
+| `make docs` | generate spec OpenAPI dari anotasi handler → `internal/apidocs` |
 | `make migrate-new name=create_xxx` | buat file migrasi baru |
 | `make migrate-down` | rollback 1 migrasi |
 
@@ -88,6 +91,8 @@ Semua error memakai satu format:
 ```
 
 Setiap response membawa header `X-Request-ID` (diteruskan dari client jika valid) yang juga tercatat di log.
+
+Kontrak lengkap per endpoint (body, kode error, autentikasi, `Idempotency-Key`, rate limit) ada di Swagger UI `/api/docs/`. Spec dihasilkan dari anotasi swag di handler, dan test `TestAPIDocs_*` mengunci kecocokannya dengan router sungguhan — route tanpa anotasi, skema autentikasi atau header `Idempotency-Key` yang tidak sesuai kenyataan membuat test gagal; CI menolak spec yang basi (`make docs-check`).
 
 ## Keamanan Sesi (Auth)
 

@@ -37,36 +37,33 @@ func NewAdminHandler(svc AdminService, log *zap.Logger) *AdminHandler {
 }
 
 type accountResponse struct {
-	ID        uuid.UUID   `json:"id"`
-	Email     string      `json:"email"`
-	Role      domain.Role `json:"role"`
-	IsActive  bool        `json:"is_active"`
-	CreatedAt time.Time   `json:"created_at"`
-	Wallet    *struct {
-		ID      uuid.UUID    `json:"id"`
-		Balance domain.Money `json:"balance"`
-	} `json:"wallet"`
-	Merchant *struct {
-		ID           uuid.UUID    `json:"id"`
-		BusinessName string       `json:"business_name"`
-		Balance      domain.Money `json:"balance"`
-	} `json:"merchant"`
+	ID        uuid.UUID                `json:"id"`
+	Email     string                   `json:"email"`
+	Role      domain.Role              `json:"role"`
+	IsActive  bool                     `json:"is_active"`
+	CreatedAt time.Time                `json:"created_at"`
+	Wallet    *accountWalletResponse   `json:"wallet"`   // role user; selain itu null
+	Merchant  *accountMerchantResponse `json:"merchant"` // role merchant; selain itu null
+}
+
+type accountWalletResponse struct {
+	ID      uuid.UUID    `json:"id"`
+	Balance domain.Money `json:"balance"`
+}
+
+type accountMerchantResponse struct {
+	ID           uuid.UUID    `json:"id"`
+	BusinessName string       `json:"business_name"`
+	Balance      domain.Money `json:"balance"`
 }
 
 func toAccountResponse(a domain.Account) accountResponse {
 	r := accountResponse{ID: a.ID, Email: a.Email, Role: a.Role, IsActive: a.IsActive, CreatedAt: a.CreatedAt.UTC()}
 	if a.Wallet != nil {
-		r.Wallet = &struct {
-			ID      uuid.UUID    `json:"id"`
-			Balance domain.Money `json:"balance"`
-		}{a.Wallet.ID, a.Wallet.Balance}
+		r.Wallet = &accountWalletResponse{ID: a.Wallet.ID, Balance: a.Wallet.Balance}
 	}
 	if a.Merchant != nil {
-		r.Merchant = &struct {
-			ID           uuid.UUID    `json:"id"`
-			BusinessName string       `json:"business_name"`
-			Balance      domain.Money `json:"balance"`
-		}{a.Merchant.ID, a.Merchant.BusinessName, a.Merchant.Balance}
+		r.Merchant = &accountMerchantResponse{ID: a.Merchant.ID, BusinessName: a.Merchant.BusinessName, Balance: a.Merchant.Balance}
 	}
 	return r
 }
@@ -120,6 +117,21 @@ func listMeta(next string) cursorMeta {
 }
 
 // ListAccounts godoc: GET /api/admin/users?role=&q=&limit=&cursor= — semua akun (US5.5).
+//
+//	@Summary	Daftar akun
+//	@Tags		Admin
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Param		role	query		string	false	"Filter role"	Enums(user, merchant, admin)
+//	@Param		q		query		string	false	"Potongan email"
+//	@Param		limit	query		int		false	"1–100, default 20"
+//	@Param		cursor	query		string	false	"next_cursor halaman sebelumnya (opaque)"
+//	@Success	200		{object}	response.DataEnvelope{data=[]accountResponse,meta=cursorMeta}
+//	@Failure	400		{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure	401		{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure	403		{object}	response.ErrorEnvelope	"FORBIDDEN: role tidak diizinkan"
+//	@Failure	500		{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router		/admin/users [get]
 func (h *AdminHandler) ListAccounts(c *gin.Context) {
 	limit, ok := parseLimit(c)
 	if !ok {
@@ -140,12 +152,38 @@ func (h *AdminHandler) ListAccounts(c *gin.Context) {
 	response.List(c, http.StatusOK, items, listMeta(res.NextCursor))
 }
 
+type userStatusResponse struct {
+	ID       uuid.UUID   `json:"id"`
+	Email    string      `json:"email"`
+	Role     domain.Role `json:"role"`
+	IsActive bool        `json:"is_active"`
+}
+
 type setStatusRequest struct {
 	IsActive *bool `json:"is_active"` // wajib (pointer: false ≠ tidak dikirim)
 }
 
 // SetUserStatus godoc: PATCH /api/admin/users/:id/status { is_active } — (de)aktivasi akun user /
 // merchant (US5.5). Menonaktifkan mencabut semua sesi akun tersebut.
+//
+//	@Summary		Aktifkan / nonaktifkan akun
+//	@Description	Menonaktifkan mencabut semua sesi akun. Akun admin dilindungi.
+//	@Tags			Admin
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			id		path		string				true	"ID user (UUID)"	format(uuid)
+//	@Param			body	body		setStatusRequest	true	"Status baru"
+//	@Success		200		{object}	response.DataEnvelope{data=userStatusResponse}
+//	@Failure		400		{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401		{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403		{object}	response.ErrorEnvelope	"FORBIDDEN: role tidak diizinkan"
+//	@Failure		404		{object}	response.ErrorEnvelope	"USER_NOT_FOUND"
+//	@Failure		422		{object}	response.ErrorEnvelope	"ADMIN_ACCOUNT_PROTECTED"
+//	@Failure		429		{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429		{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		500		{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/admin/users/{id}/status [patch]
 func (h *AdminHandler) SetUserStatus(c *gin.Context) {
 	p, ok := middleware.PrincipalFrom(c)
 	if !ok {
@@ -175,7 +213,7 @@ func (h *AdminHandler) SetUserStatus(c *gin.Context) {
 	h.log.Info("admin mengubah status akun",
 		zap.String("admin_id", p.UserID.String()), zap.String("target_id", u.ID.String()), zap.Bool("is_active", u.IsActive))
 	c.Header("Cache-Control", "no-store")
-	response.Data(c, http.StatusOK, gin.H{"id": u.ID, "email": u.Email, "role": u.Role, "is_active": u.IsActive})
+	response.Data(c, http.StatusOK, userStatusResponse{ID: u.ID, Email: u.Email, Role: u.Role, IsActive: u.IsActive})
 }
 
 func writeAdminError(c *gin.Context, err error) {
@@ -230,6 +268,25 @@ type adminTransactionResponse struct {
 
 // ListTransactions godoc: GET /api/admin/transactions?type=&wallet_id=&merchant_id=&from=&to=&limit=&cursor=
 // — seluruh ledger, terbaru dulu (US5.1).
+//
+//	@Summary		Seluruh ledger
+//	@Description	`wallet_id` dan `merchant_id` tidak boleh sekaligus.
+//	@Tags			Admin
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			type		query		[]string	false	"Tipe ledger (boleh berulang = OR)"	collectionFormat(multi)	Enums(topup, topup_simulated, transfer_in, transfer_out, payment_out, payment_in, refund_in, refund_out)
+//	@Param			wallet_id	query		string		false	"Filter wallet (UUID)"				format(uuid)
+//	@Param			merchant_id	query		string		false	"Filter merchant (UUID)"			format(uuid)
+//	@Param			from		query		string		false	"RFC3339 dengan offset, inklusif"	format(date-time)
+//	@Param			to			query		string		false	"RFC3339 dengan offset, eksklusif"	format(date-time)
+//	@Param			limit		query		int			false	"1–100, default 20"
+//	@Param			cursor		query		string		false	"next_cursor halaman sebelumnya (opaque)"
+//	@Success		200			{object}	response.DataEnvelope{data=[]adminTransactionResponse,meta=cursorMeta}
+//	@Failure		400			{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401			{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403			{object}	response.ErrorEnvelope	"FORBIDDEN: role tidak diizinkan"
+//	@Failure		500			{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/admin/transactions [get]
 func (h *AdminHandler) ListTransactions(c *gin.Context) {
 	in := admin.TransactionsInput{Types: queryTypes(c), Cursor: c.Query("cursor")}
 	var ok bool
@@ -300,6 +357,22 @@ func toAdminWebhookResponse(w domain.WebhookLog, merchantName string) adminWebho
 
 // ListWebhooks godoc: GET /api/admin/webhooks?status=&merchant_id=&limit=&cursor= — status
 // pengiriman webhook semua merchant (US5.2). Payload tidak disertakan.
+//
+//	@Summary		Status pengiriman webhook
+//	@Description	Payload tidak disertakan.
+//	@Tags			Admin
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			status		query		string	false	"Filter status"				Enums(pending, retrying, delivered, failed)
+//	@Param			merchant_id	query		string	false	"Filter merchant (UUID)"	format(uuid)
+//	@Param			limit		query		int		false	"1–100, default 20"
+//	@Param			cursor		query		string	false	"next_cursor halaman sebelumnya (opaque)"
+//	@Success		200			{object}	response.DataEnvelope{data=[]adminWebhookResponse,meta=cursorMeta}
+//	@Failure		400			{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401			{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403			{object}	response.ErrorEnvelope	"FORBIDDEN: role tidak diizinkan"
+//	@Failure		500			{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/admin/webhooks [get]
 func (h *AdminHandler) ListWebhooks(c *gin.Context) {
 	in := admin.WebhooksInput{Status: c.Query("status"), Cursor: c.Query("cursor")}
 	var ok bool
@@ -324,6 +397,22 @@ func (h *AdminHandler) ListWebhooks(c *gin.Context) {
 
 // RetryWebhook godoc: POST /api/admin/webhooks/:id/retry — event failed dijadwalkan ulang
 // sekarang (satu percobaan tambahan lewat worker). Bukan failed → 409 WEBHOOK_NOT_RETRYABLE.
+//
+//	@Summary		Kirim ulang webhook gagal
+//	@Description	Hanya status `failed`: dijadwalkan ulang sekarang (satu percobaan tambahan lewat worker).
+//	@Tags			Admin
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			id	path		string	true	"ID webhook (UUID)"	format(uuid)
+//	@Success		200	{object}	response.DataEnvelope{data=adminWebhookResponse}
+//	@Failure		400	{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401	{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403	{object}	response.ErrorEnvelope	"FORBIDDEN: role tidak diizinkan"
+//	@Failure		409	{object}	response.ErrorEnvelope	"WEBHOOK_NOT_RETRYABLE"
+//	@Failure		429	{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429	{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		500	{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/admin/webhooks/{id}/retry [post]
 func (h *AdminHandler) RetryWebhook(c *gin.Context) {
 	p, ok := middleware.PrincipalFrom(c)
 	if !ok {
@@ -349,6 +438,21 @@ func (h *AdminHandler) RetryWebhook(c *gin.Context) {
 
 // ListRefunds godoc: GET /api/admin/refunds?status=&merchant_id=&limit=&cursor= — semua refund
 // (termasuk gagal) lintas merchant.
+//
+//	@Summary	Seluruh refund lintas merchant
+//	@Tags		Admin
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Param		status		query		string	false	"Filter status"				Enums(succeeded, failed)
+//	@Param		merchant_id	query		string	false	"Filter merchant (UUID)"	format(uuid)
+//	@Param		limit		query		int		false	"1–100, default 20"
+//	@Param		cursor		query		string	false	"next_cursor halaman sebelumnya (opaque)"
+//	@Success	200			{object}	response.DataEnvelope{data=[]refundListItemResponse,meta=cursorMeta}
+//	@Failure	400			{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure	401			{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure	403			{object}	response.ErrorEnvelope	"FORBIDDEN: role tidak diizinkan"
+//	@Failure	500			{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router		/admin/refunds [get]
 func (h *AdminHandler) ListRefunds(c *gin.Context) {
 	limit, ok := parseLimit(c)
 	if !ok {

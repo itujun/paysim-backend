@@ -29,7 +29,9 @@ type RouterDeps struct {
 	// SimulatedTopup: daftarkan POST /api/wallet/topup/simulated (ENABLE_SIMULATED_TOPUP).
 	// false → route tidak ada sama sekali (404 natural), bukan handler yang menolak.
 	SimulatedTopup bool
-	Tokens         middleware.TokenVerifier
+	// APIDocs: daftarkan GET /api/docs/*file — Swagger UI + openapi.json (ENABLE_API_DOCS).
+	APIDocs bool
+	Tokens  middleware.TokenVerifier
 	// Merchants: lookup API key Payment API (middleware.APIKeyAuth).
 	Merchants domain.MerchantReader
 	// Idempotency: store + TTL untuk endpoint mutasi uang (header Idempotency-Key wajib).
@@ -124,6 +126,9 @@ func NewRouter(d RouterDeps) *gin.Engine {
 		api.GET("/health/live", d.Health.Live)
 		api.GET("/health/ready", d.Health.Ready)
 		api.GET("/config", newConfigHandler(d).Get)
+		if d.APIDocs {
+			api.GET("/docs/*file", newDocsHandler())
+		}
 	}
 
 	authGroup := api.Group("/auth")
@@ -177,22 +182,26 @@ func NewRouter(d RouterDeps) *gin.Engine {
 
 	// Create payment: satu handler, dua pintu masuk. Rate limit & Idempotency sama persis
 	// (Principal yang sama), sehingga kuota dan replay tidak bisa diakali dengan pindah jalur.
-	createPayment := []gin.HandlerFunc{
-		byUser(rlPaymentCreate, d.RateLimits.PaymentCreate),
-		middleware.Idempotency(d.Idempotency, idemPaymentCreate),
-		d.Payment.Create,
+	createPayment := func(h gin.HandlerFunc) []gin.HandlerFunc {
+		return []gin.HandlerFunc{
+			byUser(rlPaymentCreate, d.RateLimits.PaymentCreate),
+			middleware.Idempotency(d.Idempotency, idemPaymentCreate),
+			h,
+		}
 	}
 	// Payment API server-to-server: API key merchant (Authorization: Bearer psk_...), bukan JWT.
 	// Refund: satu handler, dua pintu (sama dengan create payment).
-	createRefund := []gin.HandlerFunc{
-		byUser(rlRefund, d.RateLimits.Refund),
-		middleware.Idempotency(d.Idempotency, idemRefund),
-		d.Refund.Create,
+	createRefund := func(h gin.HandlerFunc) []gin.HandlerFunc {
+		return []gin.HandlerFunc{
+			byUser(rlRefund, d.RateLimits.Refund),
+			middleware.Idempotency(d.Idempotency, idemRefund),
+			h,
+		}
 	}
 	paymentsAPI := api.Group("/payments", middleware.APIKeyAuth(d.Merchants))
 	{
-		paymentsAPI.POST("", createPayment...)
-		paymentsAPI.POST("/:id/refund", createRefund...)
+		paymentsAPI.POST("", createPayment(d.Payment.Create)...)
+		paymentsAPI.POST("/:id/refund", createRefund(d.Refund.Create)...)
 	}
 	// Checkout invoice oleh user (JWT): halaman bayar + bayar dengan saldo wallet. Terpisah dari
 	// grup /payments (API key) — path sama, autentikasi berbeda per route.
@@ -207,8 +216,8 @@ func NewRouter(d RouterDeps) *gin.Engine {
 		merchantGroup.GET("/profile", d.Payment.MerchantProfile)
 		merchantGroup.GET("/payments", d.Payment.ListMerchantPayments)
 		merchantGroup.GET("/refunds", d.Refund.List)
-		merchantGroup.POST("/payments", createPayment...)
-		merchantGroup.POST("/payments/:id/refund", createRefund...)
+		merchantGroup.POST("/payments", createPayment(d.Payment.CreateFromDashboard)...)
+		merchantGroup.POST("/payments/:id/refund", createRefund(d.Refund.CreateFromDashboard)...)
 		merchantGroup.POST("/webhook-secret/rotate", byUser(rlWebhookSecret, d.RateLimits.WebhookSecret),
 			d.Merchant.RotateWebhookSecret)
 		merchantGroup.POST("/api-key/rotate", byUser(rlAPIKey, d.RateLimits.APIKey), d.Merchant.RotateAPIKey)

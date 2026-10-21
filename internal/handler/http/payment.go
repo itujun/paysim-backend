@@ -61,6 +61,28 @@ type paymentResponse struct {
 
 // Create godoc: POST /api/payments (API key) & POST /api/merchant/payments (JWT) — satu
 // handler, satu usecase; Idempotency-Key wajib (middleware.Idempotency).
+//
+//	@Summary		Buat payment request (Payment API)
+//	@Description	Server-to-server dengan API key. `checkout_url` = halaman bayar untuk pelanggan. Kuota rate limit & scope Idempotency-Key dibagi dengan `POST /merchant/payments`.
+//	@Tags			Payment API
+//	@Accept			json
+//	@Produce		json
+//	@Security		MerchantAPIKey
+//	@Param			Idempotency-Key	header		string					true	"UUID unik per aksi; pakai ulang saat retry"
+//	@Param			body			body		createPaymentRequest	true	"Invoice"
+//	@Success		201				{object}	response.DataEnvelope{data=paymentResponse}
+//	@Header			201				{string}	Idempotent-Replayed		"true bila response diputar ulang dari key yang sama"
+//	@Failure		400				{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401				{object}	response.ErrorEnvelope	"UNAUTHORIZED: API key tidak valid"
+//	@Failure		403				{object}	response.ErrorEnvelope	"ACCOUNT_INACTIVE"
+//	@Failure		409				{object}	response.ErrorEnvelope	"IDEMPOTENCY_IN_PROGRESS"
+//	@Failure		422				{object}	response.ErrorEnvelope	"IDEMPOTENCY_KEY_REUSED"
+//	@Failure		429				{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429				{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		503				{object}	response.ErrorEnvelope	"SERVICE_UNAVAILABLE (server sibuk / store idempotency mati)"
+//	@Header			503				{integer}	Retry-After				"Detik"
+//	@Failure		500				{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/payments [post]
 func (h *PaymentHandler) Create(c *gin.Context) {
 	p, ok := middleware.PrincipalFrom(c)
 	if !ok {
@@ -82,6 +104,34 @@ func (h *PaymentHandler) Create(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	response.Data(c, http.StatusCreated, h.toResponse(pr))
+}
+
+// CreateFromDashboard: pintu dashboard (JWT merchant) untuk Create — handler & usecase sama;
+// method terpisah hanya agar tiap pintu terdokumentasi dengan skema autentikasinya sendiri.
+//
+//	@Summary		Buat payment request (dashboard)
+//	@Description	Sama dengan `POST /payments`, diautentikasi JWT merchant.
+//	@Tags			Merchant
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			Idempotency-Key	header		string					true	"UUID unik per aksi; pakai ulang saat retry"
+//	@Param			body			body		createPaymentRequest	true	"Invoice"
+//	@Success		201				{object}	response.DataEnvelope{data=paymentResponse}
+//	@Header			201				{string}	Idempotent-Replayed		"true bila response diputar ulang dari key yang sama"
+//	@Failure		400				{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401				{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403				{object}	response.ErrorEnvelope	"FORBIDDEN (role) / ACCOUNT_INACTIVE"
+//	@Failure		409				{object}	response.ErrorEnvelope	"IDEMPOTENCY_IN_PROGRESS"
+//	@Failure		422				{object}	response.ErrorEnvelope	"IDEMPOTENCY_KEY_REUSED"
+//	@Failure		429				{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429				{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		503				{object}	response.ErrorEnvelope	"SERVICE_UNAVAILABLE (server sibuk / store idempotency mati)"
+//	@Header			503				{integer}	Retry-After				"Detik"
+//	@Failure		500				{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/merchant/payments [post]
+func (h *PaymentHandler) CreateFromDashboard(c *gin.Context) {
+	h.Create(c)
 }
 
 func (h *PaymentHandler) toResponse(p domain.PaymentRequest) paymentResponse {
@@ -111,6 +161,20 @@ type checkoutViewResponse struct {
 }
 
 // GetCheckout godoc: GET /api/payments/:id — invoice untuk halaman checkout (role user).
+//
+//	@Summary		Invoice untuk halaman bayar
+//	@Description	Status efektif: pending yang lewat batas = expired.
+//	@Tags			Checkout
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			id	path		string	true	"ID payment request (UUID)"	format(uuid)
+//	@Success		200	{object}	response.DataEnvelope{data=checkoutViewResponse}
+//	@Failure		400	{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401	{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403	{object}	response.ErrorEnvelope	"FORBIDDEN: role tidak diizinkan"
+//	@Failure		404	{object}	response.ErrorEnvelope	"PAYMENT_NOT_FOUND"
+//	@Failure		500	{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/payments/{id} [get]
 func (h *PaymentHandler) GetCheckout(c *gin.Context) {
 	p, id, ok := principalAndPaymentID(c, "GetCheckout")
 	if !ok {
@@ -147,6 +211,28 @@ type checkoutResponse struct {
 // Checkout godoc: POST /api/payments/:id/pay — bayar invoice dengan saldo wallet (role user).
 // Body tidak dipakai. Idempotency-Key wajib; invoice yang sudah dibayar user yang sama dijawab
 // dengan hasil yang sama (201) walau key berbeda.
+//
+//	@Summary		Bayar invoice dengan saldo wallet
+//	@Description	Tanpa body. Invoice yang sudah dibayar user yang sama dijawab 201 dengan hasil yang sama walau key berbeda.
+//	@Tags			Checkout
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			Idempotency-Key	header		string	true	"UUID unik per aksi; pakai ulang saat retry"
+//	@Param			id				path		string	true	"ID payment request (UUID)"	format(uuid)
+//	@Success		201				{object}	response.DataEnvelope{data=checkoutResponse}
+//	@Header			201				{string}	Idempotent-Replayed		"true bila response diputar ulang dari key yang sama"
+//	@Failure		400				{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401				{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403				{object}	response.ErrorEnvelope	"FORBIDDEN (role) / ACCOUNT_INACTIVE"
+//	@Failure		404				{object}	response.ErrorEnvelope	"PAYMENT_NOT_FOUND"
+//	@Failure		409				{object}	response.ErrorEnvelope	"PAYMENT_ALREADY_PAID / IDEMPOTENCY_IN_PROGRESS"
+//	@Failure		422				{object}	response.ErrorEnvelope	"PAYMENT_EXPIRED / INSUFFICIENT_BALANCE / MERCHANT_INACTIVE / BALANCE_LIMIT_EXCEEDED / IDEMPOTENCY_KEY_REUSED"
+//	@Failure		429				{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429				{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		503				{object}	response.ErrorEnvelope	"SERVICE_UNAVAILABLE (server sibuk / store idempotency mati)"
+//	@Header			503				{integer}	Retry-After				"Detik"
+//	@Failure		500				{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/payments/{id}/pay [post]
 func (h *PaymentHandler) Checkout(c *gin.Context) {
 	p, id, ok := principalAndPaymentID(c, "Checkout")
 	if !ok {
@@ -224,6 +310,16 @@ type merchantProfileResponse struct {
 }
 
 // MerchantProfile godoc: GET /api/merchant/profile — profil & saldo merchant (dashboard, JWT).
+//
+//	@Summary	Profil & saldo merchant
+//	@Tags		Merchant
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Success	200	{object}	response.DataEnvelope{data=merchantProfileResponse}
+//	@Failure	401	{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure	403	{object}	response.ErrorEnvelope	"FORBIDDEN: role tidak diizinkan"
+//	@Failure	500	{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router		/merchant/profile [get]
 func (h *PaymentHandler) MerchantProfile(c *gin.Context) {
 	p, ok := middleware.PrincipalFrom(c)
 	if !ok {
@@ -264,6 +360,20 @@ type merchantPaymentResponse struct {
 
 // ListMerchantPayments godoc: GET /api/merchant/payments?limit=&cursor= — invoice milik merchant,
 // terbaru dulu (keyset). `{ data: [...], meta: { next_cursor } }`.
+//
+//	@Summary		Daftar invoice merchant
+//	@Description	Terbaru dulu; `webhook` = event terakhir invoice (null bila belum ada).
+//	@Tags			Merchant
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			limit	query		int		false	"1–100, default 20"
+//	@Param			cursor	query		string	false	"next_cursor halaman sebelumnya (opaque)"
+//	@Success		200		{object}	response.DataEnvelope{data=[]merchantPaymentResponse,meta=cursorMeta}
+//	@Failure		400		{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401		{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403		{object}	response.ErrorEnvelope	"FORBIDDEN: role tidak diizinkan"
+//	@Failure		500		{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/merchant/payments [get]
 func (h *PaymentHandler) ListMerchantPayments(c *gin.Context) {
 	p, ok := middleware.PrincipalFrom(c)
 	if !ok {

@@ -47,6 +47,30 @@ type refundResponse struct {
 // Create godoc: POST /api/payments/:id/refund (API key) & POST /api/merchant/payments/:id/refund
 // (JWT merchant) — refund penuh sinkron. 201 untuk refund yang TERCATAT, termasuk status failed
 // (eksekusi gagal: failure_code); prasyarat gagal → 4xx tanpa refund. Idempotency-Key wajib.
+//
+//	@Summary		Refund penuh (Payment API)
+//	@Description	Sinkron. 201 untuk setiap refund yang TERCATAT, termasuk `status: failed` (lihat `failure_code`). Prasyarat gagal → 4xx tanpa refund. Invoice merchant lain = 404.
+//	@Tags			Payment API
+//	@Accept			json
+//	@Produce		json
+//	@Security		MerchantAPIKey
+//	@Param			Idempotency-Key	header		string				true	"UUID unik per aksi; pakai ulang saat retry"
+//	@Param			id				path		string				true	"ID payment request (UUID)"	format(uuid)
+//	@Param			body			body		createRefundRequest	false	"Alasan (opsional)"
+//	@Success		201				{object}	response.DataEnvelope{data=refundResponse}
+//	@Header			201				{string}	Idempotent-Replayed		"true bila response diputar ulang dari key yang sama"
+//	@Failure		400				{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401				{object}	response.ErrorEnvelope	"UNAUTHORIZED: API key tidak valid"
+//	@Failure		403				{object}	response.ErrorEnvelope	"ACCOUNT_INACTIVE"
+//	@Failure		404				{object}	response.ErrorEnvelope	"PAYMENT_NOT_FOUND"
+//	@Failure		409				{object}	response.ErrorEnvelope	"PAYMENT_ALREADY_REFUNDED / IDEMPOTENCY_IN_PROGRESS"
+//	@Failure		422				{object}	response.ErrorEnvelope	"PAYMENT_NOT_REFUNDABLE / IDEMPOTENCY_KEY_REUSED"
+//	@Failure		429				{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429				{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		503				{object}	response.ErrorEnvelope	"SERVICE_UNAVAILABLE (server sibuk / store idempotency mati)"
+//	@Header			503				{integer}	Retry-After				"Detik"
+//	@Failure		500				{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/payments/{id}/refund [post]
 func (h *RefundHandler) Create(c *gin.Context) {
 	p, id, ok := principalAndPaymentID(c, "Refund")
 	if !ok {
@@ -71,6 +95,35 @@ func (h *RefundHandler) Create(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	response.Data(c, http.StatusCreated, toRefundResponse(f))
+}
+
+// CreateFromDashboard: pintu dashboard (JWT merchant) untuk Create (lihat PaymentHandler.CreateFromDashboard).
+//
+//	@Summary		Refund penuh (dashboard)
+//	@Description	Sama dengan `POST /payments/{id}/refund`, diautentikasi JWT merchant.
+//	@Tags			Merchant
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			Idempotency-Key	header		string				true	"UUID unik per aksi; pakai ulang saat retry"
+//	@Param			id				path		string				true	"ID payment request (UUID)"	format(uuid)
+//	@Param			body			body		createRefundRequest	false	"Alasan (opsional)"
+//	@Success		201				{object}	response.DataEnvelope{data=refundResponse}
+//	@Header			201				{string}	Idempotent-Replayed		"true bila response diputar ulang dari key yang sama"
+//	@Failure		400				{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401				{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403				{object}	response.ErrorEnvelope	"FORBIDDEN (role) / ACCOUNT_INACTIVE"
+//	@Failure		404				{object}	response.ErrorEnvelope	"PAYMENT_NOT_FOUND"
+//	@Failure		409				{object}	response.ErrorEnvelope	"PAYMENT_ALREADY_REFUNDED / IDEMPOTENCY_IN_PROGRESS"
+//	@Failure		422				{object}	response.ErrorEnvelope	"PAYMENT_NOT_REFUNDABLE / IDEMPOTENCY_KEY_REUSED"
+//	@Failure		429				{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429				{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		503				{object}	response.ErrorEnvelope	"SERVICE_UNAVAILABLE (server sibuk / store idempotency mati)"
+//	@Header			503				{integer}	Retry-After				"Detik"
+//	@Failure		500				{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/merchant/payments/{id}/refund [post]
+func (h *RefundHandler) CreateFromDashboard(c *gin.Context) {
+	h.Create(c)
 }
 
 func toRefundResponse(f domain.Refund) refundResponse {
@@ -103,6 +156,21 @@ func writeRefundList(c *gin.Context, res refund.ListResult) {
 
 // List godoc: GET /api/merchant/refunds?status=&limit=&cursor= — riwayat refund merchant
 // pemanggil (US5.4), termasuk yang gagal, terbaru dulu.
+//
+//	@Summary		Riwayat refund merchant
+//	@Description	Termasuk refund gagal, terbaru dulu.
+//	@Tags			Merchant
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			status	query		string	false	"Filter status"	Enums(succeeded, failed)
+//	@Param			limit	query		int		false	"1–100, default 20"
+//	@Param			cursor	query		string	false	"next_cursor halaman sebelumnya (opaque)"
+//	@Success		200		{object}	response.DataEnvelope{data=[]refundListItemResponse,meta=cursorMeta}
+//	@Failure		400		{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401		{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403		{object}	response.ErrorEnvelope	"FORBIDDEN: role tidak diizinkan"
+//	@Failure		500		{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/merchant/refunds [get]
 func (h *RefundHandler) List(c *gin.Context) {
 	p, ok := merchantPrincipal(c, "RefundHandler.List")
 	if !ok {

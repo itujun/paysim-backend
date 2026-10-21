@@ -29,11 +29,24 @@ type healthResponse struct {
 }
 
 // Live: proses hidup & bisa melayani HTTP (tanpa cek dependency).
+//
+//	@Summary	Liveness probe
+//	@Tags		Health
+//	@Produce	json
+//	@Success	200	{object}	healthResponse
+//	@Router		/health/live [get]
 func (h *HealthHandler) Live(c *gin.Context) {
 	c.JSON(http.StatusOK, healthResponse{Status: "ok"})
 }
 
 // Ready: semua dependency bisa dijangkau. 503 jika salah satu gagal.
+//
+//	@Summary	Readiness probe (Postgres & Redis)
+//	@Tags		Health
+//	@Produce	json
+//	@Success	200	{object}	healthResponse
+//	@Failure	503	{object}	healthResponse	"status degraded"
+//	@Router		/health/ready [get]
 func (h *HealthHandler) Ready(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), h.timeout)
 	defer cancel()

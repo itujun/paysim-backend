@@ -22,6 +22,7 @@ mapfile -t PKGS < <(go list ./internal/... ./pkg/... | grep -v -E '/sqlcgen$|tes
 
 # paket (relatif modul) | ambang % [| alasan bila ambang rendah]
 THRESHOLDS=(
+	"internal/apidocs|100"
 	"internal/config|100"
 	"internal/domain|96"
 	"internal/external/midtrans|93"

@@ -26,6 +26,11 @@ func NewWebhookHandler(svc TopupNotificationService) *WebhookHandler {
 	return &WebhookHandler{svc: svc}
 }
 
+// webhookAckResponse: balasan 200 ke Midtrans (isi tidak dibaca Midtrans, hanya status HTTP).
+type webhookAckResponse struct {
+	Status string `json:"status" example:"ok"`
+}
+
 // maxNotificationBody: notifikasi Midtrans < 2 KiB; batas yang sama dengan body JSON lain.
 const maxNotificationBody = maxJSONBody
 
@@ -36,6 +41,19 @@ const maxNotificationBody = maxJSONBody
 // hasil yang tidak akan berubah bila diulang (sukses, duplikat, anomali yang dicatat ERROR),
 // dan non-2xx hanya untuk kegagalan yang bisa pulih dengan retry (mis. DB putus) atau
 // request yang memang bukan dari Midtrans.
+//
+//	@Summary		Notifikasi HTTP Midtrans
+//	@Description	Diautentikasi `signature_key` (SHA512) di payload, bukan token. 2xx untuk semua hasil yang tidak berubah bila diulang (termasuk duplikat & anomali yang dicatat untuk rekonsiliasi).
+//	@Tags			Webhooks
+//	@Accept			json
+//	@Produce		json
+//	@Param			body	body		object	true	"Payload notifikasi Midtrans"
+//	@Success		200		{object}	webhookAckResponse
+//	@Failure		400		{object}	response.ErrorEnvelope	"BAD_REQUEST: payload tidak valid"
+//	@Failure		401		{object}	response.ErrorEnvelope	"INVALID_SIGNATURE"
+//	@Failure		404		{object}	response.ErrorEnvelope	"TOPUP_NOT_FOUND"
+//	@Failure		500		{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/webhooks/midtrans [post]
 func (h *WebhookHandler) Midtrans(c *gin.Context) {
 	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxNotificationBody))
 	if err != nil {
@@ -71,5 +89,5 @@ func (h *WebhookHandler) Midtrans(c *gin.Context) {
 		response.InternalError(c)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	c.JSON(http.StatusOK, webhookAckResponse{Status: "ok"})
 }

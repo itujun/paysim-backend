@@ -1,0 +1,4 @@
+// Override tipe untuk swag (make docs). Money ter-serialize sebagai string desimal ("150000.00",
+// Money.MarshalJSON), bukan int64. Kunci = path paket relatif terhadap root modul (yang dicocokkan
+// swag); bila tidak berlaku, TestAPIDocs_MoneyIsString gagal.
+replace internal/domain.Money string

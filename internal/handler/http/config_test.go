@@ -2,6 +2,7 @@ package http
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -32,8 +33,8 @@ func TestConfigHandler_ReflectsFlags(t *testing.T) {
 			if err := dec.Decode(&body); err != nil {
 				t.Fatalf("body: %v", err)
 			}
-			want := map[string]bool{"simulated_topup": opts.simulatedTopup}
-			if len(body.Data.Features) != len(want) || body.Data.Features["simulated_topup"] != want["simulated_topup"] {
+			want := map[string]bool{"simulated_topup": opts.simulatedTopup, "api_docs": opts.apiDocs}
+			if !maps.Equal(body.Data.Features, want) {
 				t.Errorf("features = %v; want %v", body.Data.Features, want)
 			}
 
@@ -42,6 +43,11 @@ func TestConfigHandler_ReflectsFlags(t *testing.T) {
 			sim := postSimulate(t, app.router, tok, `{"amount":"10000"}`).Code
 			if registered := sim != http.StatusNotFound; registered != opts.simulatedTopup {
 				t.Errorf("simulated_topup=%v tetapi POST simulated → %d", opts.simulatedTopup, sim)
+			}
+			docs := httptest.NewRecorder()
+			app.router.ServeHTTP(docs, httptest.NewRequest(http.MethodGet, "/api/docs/", nil))
+			if registered := docs.Code != http.StatusNotFound; registered != opts.apiDocs {
+				t.Errorf("api_docs=%v tetapi GET /api/docs/ → %d", opts.apiDocs, docs.Code)
 			}
 		})
 	}

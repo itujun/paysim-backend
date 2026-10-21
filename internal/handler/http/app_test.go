@@ -44,6 +44,7 @@ type testApp struct {
 // appOptions: konfigurasi router yang berbeda antar deployment (feature flag).
 type appOptions struct {
 	simulatedTopup bool // ENABLE_SIMULATED_TOPUP
+	apiDocs        bool // ENABLE_API_DOCS
 	// rateLimits nil = rate limit mati (default test: banyak login dari IP yang sama).
 	rateLimits     *RateLimits
 	rateClock      func() time.Time // jam limiter memory (nil = time.Now)
@@ -54,7 +55,7 @@ type appOptions struct {
 // newTestApp: semua fitur opsional menyala (routePolicy lengkap).
 func newTestApp(t *testing.T) *testApp {
 	t.Helper()
-	return newTestAppWith(t, appOptions{simulatedTopup: true})
+	return newTestAppWith(t, appOptions{simulatedTopup: true, apiDocs: true})
 }
 
 func newTestAppWith(t *testing.T, opts appOptions) *testApp {
@@ -112,6 +113,7 @@ func newTestAppWith(t *testing.T, opts appOptions) *testApp {
 			Merchants:      ledger.Merchants(),
 			Webhook:        NewWebhookHandler(walletSvc),
 			SimulatedTopup: opts.simulatedTopup,
+			APIDocs:        opts.apiDocs,
 			Tokens:         tokens,
 			Idempotency: middleware.IdempotencyConfig{
 				Store: idem, ProcessingTTL: time.Minute, CompletedTTL: 24 * time.Hour,

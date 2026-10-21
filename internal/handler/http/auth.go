@@ -110,6 +110,19 @@ func toUserResponse(u *domain.User) userResponse {
 // ---- Handler ----
 
 // RegisterUser godoc: POST /api/auth/register
+//
+//	@Summary	Registrasi user (wallet dibuat otomatis)
+//	@Tags		Auth
+//	@Accept		json
+//	@Produce	json
+//	@Param		body	body		registerUserRequest	true	"Password 8–128 karakter, minimal satu huruf & satu angka"
+//	@Success	201		{object}	userResponse
+//	@Failure	400		{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure	409		{object}	response.ErrorEnvelope	"EMAIL_ALREADY_EXISTS"
+//	@Failure	429		{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header		429		{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure	500		{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router		/auth/register [post]
 func (h *AuthHandler) RegisterUser(c *gin.Context) {
 	var req registerUserRequest
 	if !bindJSON(c, &req) {
@@ -124,6 +137,20 @@ func (h *AuthHandler) RegisterUser(c *gin.Context) {
 }
 
 // RegisterMerchant godoc: POST /api/auth/register/merchant
+//
+//	@Summary		Registrasi merchant
+//	@Description	`api_key` & `webhook_secret` hanya tampil SEKALI di response ini (`Cache-Control: no-store`).
+//	@Tags			Auth
+//	@Accept			json
+//	@Produce		json
+//	@Param			body	body		registerMerchantRequest	true	"Data merchant"
+//	@Success		201		{object}	registerMerchantResponse
+//	@Failure		400		{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		409		{object}	response.ErrorEnvelope	"EMAIL_ALREADY_EXISTS"
+//	@Failure		429		{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429		{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		500		{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/auth/register/merchant [post]
 func (h *AuthHandler) RegisterMerchant(c *gin.Context) {
 	var req registerMerchantRequest
 	if !bindJSON(c, &req) {
@@ -155,6 +182,23 @@ func (h *AuthHandler) RegisterMerchant(c *gin.Context) {
 }
 
 // Login godoc: POST /api/auth/login
+//
+//	@Summary		Login
+//	@Description	Access token di body; refresh token di cookie httpOnly `paysim_refresh`. Rate limit per IP dan per email (hanya percobaan gagal).
+//	@Tags			Auth
+//	@Accept			json
+//	@Produce		json
+//	@Param			body	body		loginRequest	true	"Kredensial"
+//	@Success		200		{object}	sessionResponse
+//	@Failure		400		{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401		{object}	response.ErrorEnvelope	"INVALID_CREDENTIALS"
+//	@Failure		403		{object}	response.ErrorEnvelope	"ACCOUNT_INACTIVE"
+//	@Failure		429		{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429		{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		503		{object}	response.ErrorEnvelope	"SERVICE_UNAVAILABLE (server sibuk / store idempotency mati)"
+//	@Header			503		{integer}	Retry-After				"Detik"
+//	@Failure		500		{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/auth/login [post]
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req loginRequest
 	if !bindJSON(c, &req) {
@@ -169,6 +213,18 @@ func (h *AuthHandler) Login(c *gin.Context) {
 }
 
 // Refresh godoc: POST /api/auth/refresh — refresh token dibaca dari cookie, bukan body.
+//
+//	@Summary		Rotasi refresh token
+//	@Description	Membaca cookie `paysim_refresh` dan menggantinya. Token lama yang dipakai ulang mencabut seluruh sesi (family). Jangan dipanggil serentak dari beberapa tab.
+//	@Tags			Auth
+//	@Produce		json
+//	@Success		200	{object}	sessionResponse
+//	@Failure		401	{object}	response.ErrorEnvelope	"TOKEN_INVALID / TOKEN_EXPIRED / TOKEN_REUSED"
+//	@Failure		403	{object}	response.ErrorEnvelope	"ACCOUNT_INACTIVE"
+//	@Failure		429	{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429	{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		500	{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/auth/refresh [post]
 func (h *AuthHandler) Refresh(c *gin.Context) {
 	token, _ := c.Cookie(refreshCookieName) // cookie tidak ada → "" → ditolak usecase
 	s, err := h.svc.Refresh(c.Request.Context(), token)
@@ -184,6 +240,16 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 }
 
 // Me godoc: GET /api/auth/me — wajib di belakang middleware.Auth.
+//
+//	@Summary	Akun pemilik access token
+//	@Tags		Auth
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Success	200	{object}	userResponse
+//	@Failure	401	{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure	403	{object}	response.ErrorEnvelope	"ACCOUNT_INACTIVE"
+//	@Failure	500	{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router		/auth/me [get]
 func (h *AuthHandler) Me(c *gin.Context) {
 	p, ok := middleware.PrincipalFrom(c)
 	if !ok {
@@ -202,6 +268,15 @@ func (h *AuthHandler) Me(c *gin.Context) {
 // Logout godoc: POST /api/auth/logout — mencabut sesi perangkat ini.
 // Sengaja TIDAK mewajibkan access token: pengguna dengan access token kedaluwarsa tetap
 // harus bisa keluar. CSRF tertutup oleh cookie SameSite=Strict.
+//
+//	@Summary		Logout perangkat ini
+//	@Description	Mencabut sesi dari cookie refresh; idempoten, tanpa access token.
+//	@Tags			Auth
+//	@Success		204
+//	@Failure		429	{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429	{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		500	{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/auth/logout [post]
 func (h *AuthHandler) Logout(c *gin.Context) {
 	token, _ := c.Cookie(refreshCookieName)
 	if err := h.svc.Logout(c.Request.Context(), token); err != nil {
@@ -215,6 +290,15 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 
 // LogoutAll godoc: POST /api/auth/logout-all — mencabut semua sesi user di semua perangkat.
 // Wajib access token (di belakang middleware.Auth) karena berdampak ke perangkat lain.
+//
+//	@Summary		Logout semua perangkat
+//	@Description	Access token yang sudah terbit tetap berlaku ≤ 15 menit.
+//	@Tags			Auth
+//	@Security		BearerAuth
+//	@Success		204
+//	@Failure		401	{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		500	{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/auth/logout-all [post]
 func (h *AuthHandler) LogoutAll(c *gin.Context) {
 	p, ok := middleware.PrincipalFrom(c)
 	if !ok {

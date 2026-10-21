@@ -47,6 +47,16 @@ type balanceResponse struct {
 
 // Balance godoc: GET /api/wallet/balance — saldo wallet milik pemilik access token.
 // Identitas hanya dari token (tanpa ID di path/query) sehingga tidak ada celah IDOR.
+//
+//	@Summary	Saldo wallet
+//	@Tags		Wallet
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Success	200	{object}	response.DataEnvelope{data=balanceResponse}
+//	@Failure	401	{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure	403	{object}	response.ErrorEnvelope	"FORBIDDEN: role tidak diizinkan"
+//	@Failure	500	{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router		/wallet/balance [get]
 func (h *WalletHandler) Balance(c *gin.Context) {
 	p, ok := middleware.PrincipalFrom(c)
 	if !ok {
@@ -88,6 +98,29 @@ type transferResponse struct {
 
 // Transfer godoc: POST /api/wallet/transfer — transfer saldo ke wallet user lain (by wallet ID).
 // Header Idempotency-Key wajib (middleware.Idempotency); reference_id = UUIDv5 dari key itu.
+//
+//	@Summary		Transfer P2P ke wallet lain
+//	@Description	Tujuan dan tujuan nonaktif sengaja satu kode `RECIPIENT_NOT_FOUND` (anti-enumerasi). Saldo penerima tidak pernah dikembalikan.
+//	@Tags			Wallet
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			Idempotency-Key	header		string			true	"UUID unik per aksi; pakai ulang saat retry"
+//	@Param			body			body		transferRequest	true	"Tujuan & nominal"
+//	@Success		201				{object}	response.DataEnvelope{data=transferResponse}
+//	@Header			201				{string}	Idempotent-Replayed		"true bila response diputar ulang dari key yang sama"
+//	@Failure		400				{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401				{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403				{object}	response.ErrorEnvelope	"FORBIDDEN (role) / ACCOUNT_INACTIVE"
+//	@Failure		404				{object}	response.ErrorEnvelope	"RECIPIENT_NOT_FOUND"
+//	@Failure		409				{object}	response.ErrorEnvelope	"IDEMPOTENCY_IN_PROGRESS"
+//	@Failure		422				{object}	response.ErrorEnvelope	"INSUFFICIENT_BALANCE / SELF_TRANSFER / BALANCE_LIMIT_EXCEEDED / IDEMPOTENCY_KEY_REUSED"
+//	@Failure		429				{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429				{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		503				{object}	response.ErrorEnvelope	"SERVICE_UNAVAILABLE (server sibuk / store idempotency mati)"
+//	@Header			503				{integer}	Retry-After				"Detik"
+//	@Failure		500				{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/wallet/transfer [post]
 func (h *WalletHandler) Transfer(c *gin.Context) {
 	p, ref, ok := principalAndReference(c, "Transfer")
 	if !ok {
@@ -133,6 +166,23 @@ type topupResponse struct {
 
 // Topup godoc: POST /api/wallet/topup — membuat top-up via Midtrans Snap. Saldo BELUM bertambah:
 // client diarahkan ke redirect_url, wallet di-credit setelah webhook Midtrans terverifikasi.
+//
+//	@Summary		Buat top-up via Midtrans Snap
+//	@Description	Rupiah utuh, Rp10.000–Rp10.000.000. Saldo BELUM bertambah: arahkan user ke `redirect_url`, saldo di-credit setelah webhook Midtrans terverifikasi. Pantau lewat `GET /wallet/topups/{id}`.
+//	@Tags			Wallet
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			body	body		topupRequest	true	"Nominal"
+//	@Success		201		{object}	response.DataEnvelope{data=topupResponse}
+//	@Failure		400		{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401		{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403		{object}	response.ErrorEnvelope	"FORBIDDEN (role) / ACCOUNT_INACTIVE"
+//	@Failure		429		{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429		{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		502		{object}	response.ErrorEnvelope	"PAYMENT_GATEWAY_ERROR"
+//	@Failure		500		{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/wallet/topup [post]
 func (h *WalletHandler) Topup(c *gin.Context) {
 	p, ok := middleware.PrincipalFrom(c)
 	if !ok {
@@ -199,6 +249,20 @@ func newTopupStatusResponse(res wallet.TopupResult) topupStatusResponse {
 
 // GetTopup godoc: GET /api/wallet/topups/:id — status top-up milik pemilik access token.
 // Frontend mem-polling endpoint ini di halaman hasil sampai status bukan pending.
+//
+//	@Summary		Status top-up
+//	@Description	Top-up milik user lain = 404 (body identik).
+//	@Tags			Wallet
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			id	path		string	true	"ID top-up (UUID)"	format(uuid)
+//	@Success		200	{object}	response.DataEnvelope{data=topupStatusResponse}
+//	@Failure		400	{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401	{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403	{object}	response.ErrorEnvelope	"FORBIDDEN: role tidak diizinkan"
+//	@Failure		404	{object}	response.ErrorEnvelope	"TOPUP_NOT_FOUND"
+//	@Failure		500	{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/wallet/topups/{id} [get]
 func (h *WalletHandler) GetTopup(c *gin.Context) {
 	p, ok := middleware.PrincipalFrom(c)
 	if !ok {
@@ -223,6 +287,28 @@ func (h *WalletHandler) GetTopup(c *gin.Context) {
 // SimulateTopup godoc: POST /api/wallet/topup/simulated — top-up instan TANPA pembayaran (jalur
 // cadangan demo). Route hanya didaftarkan bila ENABLE_SIMULATED_TOPUP=true. Header
 // Idempotency-Key wajib: retry dengan key sama tidak meng-credit dua kali.
+//
+//	@Summary		Top-up simulasi instan (demo)
+//	@Description	Saldo langsung bertambah TANPA pembayaran. Hanya ada bila `ENABLE_SIMULATED_TOPUP=true` (cek `GET /config`), selain itu 404.
+//	@Tags			Wallet
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			Idempotency-Key	header		string			true	"UUID unik per aksi; pakai ulang saat retry"
+//	@Param			body			body		topupRequest	true	"Nominal"
+//	@Success		201				{object}	response.DataEnvelope{data=topupStatusResponse}
+//	@Header			201				{string}	Idempotent-Replayed		"true bila response diputar ulang dari key yang sama"
+//	@Failure		400				{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401				{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403				{object}	response.ErrorEnvelope	"FORBIDDEN (role) / ACCOUNT_INACTIVE"
+//	@Failure		409				{object}	response.ErrorEnvelope	"IDEMPOTENCY_IN_PROGRESS"
+//	@Failure		422				{object}	response.ErrorEnvelope	"BALANCE_LIMIT_EXCEEDED / IDEMPOTENCY_KEY_REUSED"
+//	@Failure		429				{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429				{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		503				{object}	response.ErrorEnvelope	"SERVICE_UNAVAILABLE (server sibuk / store idempotency mati)"
+//	@Header			503				{integer}	Retry-After				"Detik"
+//	@Failure		500				{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/wallet/topup/simulated [post]
 func (h *WalletHandler) SimulateTopup(c *gin.Context) {
 	p, ref, ok := principalAndReference(c, "SimulateTopup")
 	if !ok {
@@ -260,6 +346,23 @@ type cursorMeta struct {
 // ListTransactions godoc: GET /api/wallet/transactions — riwayat wallet pemilik access token,
 // terbaru dulu. Query: limit, cursor, type (boleh berulang), from (inklusif) & to (eksklusif)
 // dalam RFC3339 dengan offset. Handler hanya mem-parse BENTUK; aturan isi di usecase.
+//
+//	@Summary		Riwayat transaksi wallet
+//	@Description	Terbaru dulu, keyset pagination.
+//	@Tags			Wallet
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			limit	query		int			false	"1–100, default 20"
+//	@Param			cursor	query		string		false	"next_cursor halaman sebelumnya (opaque)"
+//	@Param			type	query		[]string	false	"Tipe ledger (boleh berulang = OR)"	collectionFormat(multi)	Enums(topup, topup_simulated, transfer_in, transfer_out, payment_out, refund_in)
+//	@Param			from	query		string		false	"RFC3339 dengan offset, inklusif"	format(date-time)
+//	@Param			to		query		string		false	"RFC3339 dengan offset, eksklusif"	format(date-time)
+//	@Success		200		{object}	response.DataEnvelope{data=[]transactionResponse,meta=cursorMeta}
+//	@Failure		400		{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401		{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403		{object}	response.ErrorEnvelope	"FORBIDDEN: role tidak diizinkan"
+//	@Failure		500		{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/wallet/transactions [get]
 func (h *WalletHandler) ListTransactions(c *gin.Context) {
 	p, ok := middleware.PrincipalFrom(c)
 	if !ok {

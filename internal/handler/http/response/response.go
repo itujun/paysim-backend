@@ -109,7 +109,7 @@ func ContextError(c *gin.Context, err error) bool {
 // (pagination) di endpoint list tanpa mengubah bentuk yang sudah dipakai client.
 type DataEnvelope struct {
 	Data any `json:"data"`
-	Meta any `json:"meta,omitempty"`
+	Meta any `json:"meta,omitempty"` // hanya di endpoint daftar: { "next_cursor": string|null }
 }
 
 // Data menulis response sukses dalam envelope { "data": v }.

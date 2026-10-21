@@ -1,0 +1,2596 @@
+basePath: /api
+definitions:
+  domain.Direction:
+    enum:
+    - credit
+    - debit
+    type: string
+    x-enum-varnames:
+    - DirectionCredit
+    - DirectionDebit
+  domain.PaymentStatus:
+    enum:
+    - pending
+    - paid
+    - expired
+    - refunded
+    type: string
+    x-enum-comments:
+      PaymentRefunded: refund selalu penuh (PRD US4.1)
+    x-enum-descriptions:
+    - ""
+    - ""
+    - ""
+    - refund selalu penuh (PRD US4.1)
+    x-enum-varnames:
+    - PaymentPending
+    - PaymentPaid
+    - PaymentExpired
+    - PaymentRefunded
+  domain.RefundFailureCode:
+    enum:
+    - insufficient_merchant_balance
+    - wallet_balance_limit
+    type: string
+    x-enum-varnames:
+    - RefundInsufficientMerchantBalance
+    - RefundWalletBalanceLimit
+  domain.RefundStatus:
+    enum:
+    - succeeded
+    - failed
+    type: string
+    x-enum-varnames:
+    - RefundSucceeded
+    - RefundFailed
+  domain.Role:
+    enum:
+    - user
+    - merchant
+    - admin
+    type: string
+    x-enum-varnames:
+    - RoleUser
+    - RoleMerchant
+    - RoleAdmin
+  domain.TopupSource:
+    enum:
+    - midtrans
+    - simulated
+    type: string
+    x-enum-comments:
+      TopupSourceMidtrans: Snap + webhook terverifikasi
+      TopupSourceSimulated: top-up simulasi instan (jalur cadangan demo)
+    x-enum-descriptions:
+    - Snap + webhook terverifikasi
+    - top-up simulasi instan (jalur cadangan demo)
+    x-enum-varnames:
+    - TopupSourceMidtrans
+    - TopupSourceSimulated
+  domain.TopupStatus:
+    enum:
+    - pending
+    - success
+    - failed
+    - expired
+    type: string
+    x-enum-comments:
+      TopupFailed: deny / cancel / failure dari Midtrans, atau Snap gagal dibuat
+      TopupSuccess: wallet sudah di-credit
+    x-enum-descriptions:
+    - ""
+    - wallet sudah di-credit
+    - deny / cancel / failure dari Midtrans, atau Snap gagal dibuat
+    - ""
+    x-enum-varnames:
+    - TopupPending
+    - TopupSuccess
+    - TopupFailed
+    - TopupExpired
+  domain.TransactionType:
+    enum:
+    - topup
+    - topup_simulated
+    - transfer_in
+    - transfer_out
+    - payment_in
+    - payment_out
+    - refund_in
+    - refund_out
+    type: string
+    x-enum-comments:
+      TransactionPaymentIn: merchant menerima pembayaran
+      TransactionPaymentOut: user membayar invoice
+      TransactionRefundIn: user menerima refund
+      TransactionRefundOut: merchant mengembalikan dana
+    x-enum-descriptions:
+    - ""
+    - ""
+    - ""
+    - ""
+    - merchant menerima pembayaran
+    - user membayar invoice
+    - user menerima refund
+    - merchant mengembalikan dana
+    x-enum-varnames:
+    - TransactionTopup
+    - TransactionTopupSimulated
+    - TransactionTransferIn
+    - TransactionTransferOut
+    - TransactionPaymentIn
+    - TransactionPaymentOut
+    - TransactionRefundIn
+    - TransactionRefundOut
+  domain.WebhookEventType:
+    enum:
+    - payment.succeeded
+    - refund.succeeded
+    - refund.failed
+    type: string
+    x-enum-varnames:
+    - WebhookPaymentSucceeded
+    - WebhookRefundSucceeded
+    - WebhookRefundFailed
+  domain.WebhookStatus:
+    enum:
+    - pending
+    - delivered
+    - retrying
+    - failed
+    type: string
+    x-enum-comments:
+      WebhookDelivered: merchant membalas 2xx
+      WebhookFailed: percobaan habis / tidak bisa dikirim — terlihat di admin (US5.2)
+      WebhookPending: belum pernah dikirim (atau sedang dikirim, lihat lease)
+      WebhookRetrying: gagal, dijadwalkan ulang (NextRetryAt)
+    x-enum-descriptions:
+    - belum pernah dikirim (atau sedang dikirim, lihat lease)
+    - merchant membalas 2xx
+    - gagal, dijadwalkan ulang (NextRetryAt)
+    - percobaan habis / tidak bisa dikirim — terlihat di admin (US5.2)
+    x-enum-varnames:
+    - WebhookPending
+    - WebhookDelivered
+    - WebhookRetrying
+    - WebhookFailed
+  http.accountMerchantResponse:
+    properties:
+      balance:
+        type: string
+      business_name:
+        type: string
+      id:
+        type: string
+    type: object
+  http.accountResponse:
+    properties:
+      created_at:
+        type: string
+      email:
+        type: string
+      id:
+        type: string
+      is_active:
+        type: boolean
+      merchant:
+        allOf:
+        - $ref: '#/definitions/http.accountMerchantResponse'
+        description: role merchant; selain itu null
+      role:
+        $ref: '#/definitions/domain.Role'
+      wallet:
+        allOf:
+        - $ref: '#/definitions/http.accountWalletResponse'
+        description: role user; selain itu null
+    type: object
+  http.accountWalletResponse:
+    properties:
+      balance:
+        type: string
+      id:
+        type: string
+    type: object
+  http.adminTransactionResponse:
+    properties:
+      amount:
+        type: string
+      balance_after:
+        type: string
+      created_at:
+        type: string
+      direction:
+        $ref: '#/definitions/domain.Direction'
+      id:
+        type: string
+      owner:
+        $ref: '#/definitions/http.ledgerOwner'
+      payment_id:
+        type: string
+      reference_id:
+        type: string
+      type:
+        $ref: '#/definitions/domain.TransactionType'
+    type: object
+  http.adminWebhookResponse:
+    properties:
+      attempt_count:
+        type: integer
+      created_at:
+        type: string
+      delivered_at:
+        type: string
+      event_type:
+        $ref: '#/definitions/domain.WebhookEventType'
+      id:
+        type: string
+      last_attempted_at:
+        type: string
+      last_error:
+        type: string
+      merchant_id:
+        type: string
+      merchant_name:
+        type: string
+      next_retry_at:
+        type: string
+      payment_id:
+        type: string
+      response_status_code:
+        type: integer
+      status:
+        $ref: '#/definitions/domain.WebhookStatus'
+      target_url:
+        type: string
+    type: object
+  http.apiKeyResponse:
+    properties:
+      api_key:
+        type: string
+    type: object
+  http.balanceResponse:
+    properties:
+      balance:
+        description: string desimal, lihat Money.MarshalJSON
+        type: string
+      currency:
+        type: string
+      updated_at:
+        type: string
+      wallet_id:
+        type: string
+    type: object
+  http.callbackURLRequest:
+    properties:
+      callback_url:
+        type: string
+    type: object
+  http.callbackURLResponse:
+    properties:
+      callback_url:
+        type: string
+    type: object
+  http.checkoutResponse:
+    properties:
+      amount:
+        type: string
+      balance_after:
+        description: saldo wallet pembayar
+        type: string
+      currency:
+        type: string
+      paid_at:
+        type: string
+      payment_id:
+        type: string
+      reference_id:
+        type: string
+      status:
+        $ref: '#/definitions/domain.PaymentStatus'
+      wallet_id:
+        type: string
+    type: object
+  http.checkoutViewResponse:
+    properties:
+      amount:
+        type: string
+      currency:
+        type: string
+      description:
+        type: string
+      expires_at:
+        type: string
+      merchant_name:
+        type: string
+      paid_at:
+        type: string
+      paid_by_me:
+        type: boolean
+      payment_id:
+        type: string
+      status:
+        allOf:
+        - $ref: '#/definitions/domain.PaymentStatus'
+        description: 'efektif: pending lewat batas = expired'
+    type: object
+  http.configResponse:
+    properties:
+      features:
+        $ref: '#/definitions/http.featuresResponse'
+    type: object
+  http.createPaymentRequest:
+    properties:
+      amount:
+        type: string
+      callback_url:
+        description: kosong = callback default merchant
+        type: string
+      description:
+        type: string
+      expires_in:
+        description: detik; tidak dikirim = 24 jam
+        type: integer
+    type: object
+  http.createRefundRequest:
+    properties:
+      reason:
+        description: opsional
+        type: string
+    type: object
+  http.cursorMeta:
+    properties:
+      next_cursor:
+        description: null = halaman terakhir
+        type: string
+    type: object
+  http.featuresResponse:
+    properties:
+      api_docs:
+        description: Swagger UI di /api/docs/
+        type: boolean
+      simulated_topup:
+        type: boolean
+    type: object
+  http.healthResponse:
+    properties:
+      checks:
+        additionalProperties:
+          type: string
+        type: object
+      status:
+        type: string
+    type: object
+  http.ledgerOwner:
+    properties:
+      email:
+        type: string
+      id:
+        type: string
+      kind:
+        description: wallet | merchant
+        type: string
+    type: object
+  http.loginRequest:
+    properties:
+      email:
+        type: string
+      password:
+        type: string
+    type: object
+  http.merchantPaymentResponse:
+    properties:
+      amount:
+        type: string
+      checkout_url:
+        type: string
+      created_at:
+        type: string
+      currency:
+        type: string
+      description:
+        type: string
+      expires_at:
+        type: string
+      paid_at:
+        type: string
+      payment_id:
+        type: string
+      status:
+        allOf:
+        - $ref: '#/definitions/domain.PaymentStatus'
+        description: efektif
+      webhook:
+        allOf:
+        - $ref: '#/definitions/http.webhookSummaryResponse'
+        description: event terakhir; null = belum ada
+    type: object
+  http.merchantProfileResponse:
+    properties:
+      balance:
+        type: string
+      business_name:
+        type: string
+      callback_url:
+        description: target webhook default
+        type: string
+      currency:
+        type: string
+      merchant_id:
+        type: string
+      updated_at:
+        type: string
+      webhook_secret_configured:
+        description: 'WebhookSecretConfigured: false = merchant lama tanpa secret
+          → webhook gagal sampai rotate.'
+        type: boolean
+    type: object
+  http.merchantResponse:
+    properties:
+      balance:
+        description: ter-serialize sebagai string desimal ("0.00")
+        type: string
+      business_name:
+        type: string
+      callback_url:
+        type: string
+      id:
+        type: string
+    type: object
+  http.paymentResponse:
+    properties:
+      amount:
+        type: string
+      callback_url:
+        type: string
+      checkout_url:
+        description: 'CheckoutURL: halaman bayar untuk dibagikan ke pelanggan (frontend
+          /pay/{id}).'
+        type: string
+      created_at:
+        type: string
+      currency:
+        type: string
+      description:
+        type: string
+      expires_at:
+        type: string
+      merchant_id:
+        type: string
+      payment_id:
+        type: string
+      status:
+        $ref: '#/definitions/domain.PaymentStatus'
+    type: object
+  http.refundListItemResponse:
+    properties:
+      amount:
+        type: string
+      currency:
+        type: string
+      failure_code:
+        $ref: '#/definitions/domain.RefundFailureCode'
+      merchant_id:
+        type: string
+      merchant_name:
+        type: string
+      payment_description:
+        type: string
+      payment_id:
+        type: string
+      processed_at:
+        type: string
+      reason:
+        type: string
+      reference_id:
+        type: string
+      refund_id:
+        type: string
+      status:
+        allOf:
+        - $ref: '#/definitions/domain.RefundStatus'
+        description: succeeded | failed (refund sinkron)
+    type: object
+  http.refundResponse:
+    properties:
+      amount:
+        type: string
+      currency:
+        type: string
+      failure_code:
+        $ref: '#/definitions/domain.RefundFailureCode'
+      payment_id:
+        type: string
+      processed_at:
+        type: string
+      reason:
+        type: string
+      reference_id:
+        type: string
+      refund_id:
+        type: string
+      status:
+        allOf:
+        - $ref: '#/definitions/domain.RefundStatus'
+        description: succeeded | failed (refund sinkron)
+    type: object
+  http.registerMerchantRequest:
+    properties:
+      business_name:
+        type: string
+      callback_url:
+        type: string
+      email:
+        type: string
+      password:
+        type: string
+    type: object
+  http.registerMerchantResponse:
+    properties:
+      api_key:
+        type: string
+      merchant:
+        $ref: '#/definitions/http.merchantResponse'
+      user:
+        $ref: '#/definitions/http.userResponse'
+      webhook_secret:
+        description: 'WebhookSecret: kunci HMAC verifikasi webhook PaySim (header
+          PaySim-Signature). Sekali tampil.'
+        type: string
+    type: object
+  http.registerUserRequest:
+    properties:
+      email:
+        type: string
+      password:
+        type: string
+    type: object
+  http.sessionResponse:
+    properties:
+      access_token:
+        type: string
+      expires_at:
+        type: string
+      expires_in:
+        description: detik
+        type: integer
+      token_type:
+        type: string
+      user:
+        $ref: '#/definitions/http.userResponse'
+    type: object
+  http.setStatusRequest:
+    properties:
+      is_active:
+        description: 'wajib (pointer: false ≠ tidak dikirim)'
+        type: boolean
+    type: object
+  http.topupRequest:
+    properties:
+      amount:
+        type: string
+    type: object
+  http.topupResponse:
+    properties:
+      amount:
+        type: string
+      currency:
+        type: string
+      expires_at:
+        type: string
+      order_id:
+        type: string
+      redirect_url:
+        description: halaman pembayaran Midtrans
+        type: string
+      snap_token:
+        description: untuk popup snap.js
+        type: string
+      status:
+        $ref: '#/definitions/domain.TopupStatus'
+      topup_id:
+        type: string
+    type: object
+  http.topupStatusResponse:
+    properties:
+      amount:
+        type: string
+      currency:
+        type: string
+      expires_at:
+        type: string
+      settled_at:
+        description: null sampai success
+        type: string
+      source:
+        allOf:
+        - $ref: '#/definitions/domain.TopupSource'
+        description: '"simulated" → frontend menampilkan label "Mode Simulasi"'
+      status:
+        $ref: '#/definitions/domain.TopupStatus'
+      topup_id:
+        type: string
+    type: object
+  http.transactionResponse:
+    properties:
+      amount:
+        type: string
+      balance_after:
+        type: string
+      counterparty_wallet_id:
+        description: 'CounterpartyWalletID: wallet lawan untuk transfer_in/out ("Transfer
+          ke/dari …"), selain itu null.'
+        type: string
+      created_at:
+        type: string
+      direction:
+        allOf:
+        - $ref: '#/definitions/domain.Direction'
+        description: 'credit/debit: frontend tidak perlu memetakan tipe sendiri'
+      id:
+        type: string
+      reference_id:
+        description: 'transfer: sama di kedua sisi; top-up: topup_id'
+        type: string
+      type:
+        $ref: '#/definitions/domain.TransactionType'
+    type: object
+  http.transferRequest:
+    properties:
+      amount:
+        type: string
+      to_wallet_id:
+        type: string
+    type: object
+  http.transferResponse:
+    properties:
+      amount:
+        type: string
+      balance_after:
+        description: saldo pengirim; saldo penerima tidak dibocorkan
+        type: string
+      currency:
+        type: string
+      from_wallet_id:
+        type: string
+      reference_id:
+        type: string
+      to_wallet_id:
+        type: string
+    type: object
+  http.userResponse:
+    properties:
+      created_at:
+        type: string
+      email:
+        type: string
+      id:
+        type: string
+      role:
+        $ref: '#/definitions/domain.Role'
+    type: object
+  http.userStatusResponse:
+    properties:
+      email:
+        type: string
+      id:
+        type: string
+      is_active:
+        type: boolean
+      role:
+        $ref: '#/definitions/domain.Role'
+    type: object
+  http.webhookAckResponse:
+    properties:
+      status:
+        example: ok
+        type: string
+    type: object
+  http.webhookSecretResponse:
+    properties:
+      webhook_secret:
+        type: string
+    type: object
+  http.webhookSummaryResponse:
+    properties:
+      attempt_count:
+        type: integer
+      event_type:
+        $ref: '#/definitions/domain.WebhookEventType'
+      status:
+        $ref: '#/definitions/domain.WebhookStatus'
+    type: object
+  response.DataEnvelope:
+    properties:
+      data: {}
+      meta:
+        description: 'hanya di endpoint daftar: { "next_cursor": string|null }'
+    type: object
+  response.ErrorBody:
+    properties:
+      code:
+        type: string
+      message:
+        type: string
+    type: object
+  response.ErrorEnvelope:
+    properties:
+      error:
+        $ref: '#/definitions/response.ErrorBody'
+    type: object
+info:
+  contact: {}
+  description: |-
+    Simulasi payment gateway & e-wallet (portofolio).
+
+    **Konvensi**
+    - Uang selalu **string desimal** 2 digit (`"150000.00"`), di request maupun response — number JSON ditolak 400.
+    - Response resource dibungkus `{ "data": ... }` (daftar: `+ "meta": { "next_cursor" }`, keyset — cursor opaque). Endpoint `/auth/*` mengembalikan objek langsung.
+    - Error selalu `{ "error": { "code": "KODE_ERROR", "message": "..." } }`; bedakan kasus lewat `code`, bukan `message`.
+    - Waktu RFC3339 UTC. Filter `from`/`to` wajib RFC3339 dengan offset; `from` inklusif, `to` eksklusif.
+    - Mutasi uang wajib header `Idempotency-Key` (UUID baru per aksi, dipakai ulang saat retry): key sama + payload beda → 422 `IDEMPOTENCY_KEY_REUSED`, masih diproses → 409 `IDEMPOTENCY_IN_PROGRESS`, hasil yang diputar ulang membawa header `Idempotent-Replayed: true`.
+    - Rate limit → 429 `RATE_LIMITED` + `Retry-After` (detik); header `RateLimit-Policy` menyebut policy yang berlaku.
+
+    **Autentikasi**
+    - `BearerAuth`: access token JWT 15 menit dari `/auth/login` / `/auth/refresh`. Expired → 401 `ACCESS_TOKEN_EXPIRED` (cukup refresh).
+    - Refresh token: cookie httpOnly `paysim_refresh` (`Path=/api/auth`, `SameSite=Strict`) — dikirim browser otomatis, tidak bisa diisi lewat Swagger UI.
+    - `MerchantAPIKey`: Payment API server-to-server, `Authorization: Bearer psk_…` (tampil sekali saat register/rotasi). Jangan dipakai di browser.
+
+    **Webhook ke merchant**: header `PaySim-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>." + body)>` dan `PaySim-Event-Id` (dedupe, pengiriman at-least-once).
+  title: PaySim API
+  version: "1.0"
+paths:
+  /admin/refunds:
+    get:
+      parameters:
+      - description: Filter status
+        enum:
+        - succeeded
+        - failed
+        in: query
+        name: status
+        type: string
+      - description: Filter merchant (UUID)
+        format: uuid
+        in: query
+        name: merchant_id
+        type: string
+      - description: 1–100, default 20
+        in: query
+        name: limit
+        type: integer
+      - description: next_cursor halaman sebelumnya (opaque)
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/http.refundListItemResponse'
+                  type: array
+                meta:
+                  $ref: '#/definitions/http.cursorMeta'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: 'FORBIDDEN: role tidak diizinkan'
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Seluruh refund lintas merchant
+      tags:
+      - Admin
+  /admin/transactions:
+    get:
+      description: '`wallet_id` dan `merchant_id` tidak boleh sekaligus.'
+      parameters:
+      - collectionFormat: multi
+        description: Tipe ledger (boleh berulang = OR)
+        in: query
+        items:
+          enum:
+          - topup
+          - topup_simulated
+          - transfer_in
+          - transfer_out
+          - payment_out
+          - payment_in
+          - refund_in
+          - refund_out
+          type: string
+        name: type
+        type: array
+      - description: Filter wallet (UUID)
+        format: uuid
+        in: query
+        name: wallet_id
+        type: string
+      - description: Filter merchant (UUID)
+        format: uuid
+        in: query
+        name: merchant_id
+        type: string
+      - description: RFC3339 dengan offset, inklusif
+        format: date-time
+        in: query
+        name: from
+        type: string
+      - description: RFC3339 dengan offset, eksklusif
+        format: date-time
+        in: query
+        name: to
+        type: string
+      - description: 1–100, default 20
+        in: query
+        name: limit
+        type: integer
+      - description: next_cursor halaman sebelumnya (opaque)
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/http.adminTransactionResponse'
+                  type: array
+                meta:
+                  $ref: '#/definitions/http.cursorMeta'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: 'FORBIDDEN: role tidak diizinkan'
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Seluruh ledger
+      tags:
+      - Admin
+  /admin/users:
+    get:
+      parameters:
+      - description: Filter role
+        enum:
+        - user
+        - merchant
+        - admin
+        in: query
+        name: role
+        type: string
+      - description: Potongan email
+        in: query
+        name: q
+        type: string
+      - description: 1–100, default 20
+        in: query
+        name: limit
+        type: integer
+      - description: next_cursor halaman sebelumnya (opaque)
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/http.accountResponse'
+                  type: array
+                meta:
+                  $ref: '#/definitions/http.cursorMeta'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: 'FORBIDDEN: role tidak diizinkan'
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Daftar akun
+      tags:
+      - Admin
+  /admin/users/{id}/status:
+    patch:
+      consumes:
+      - application/json
+      description: Menonaktifkan mencabut semua sesi akun. Akun admin dilindungi.
+      parameters:
+      - description: ID user (UUID)
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Status baru
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/http.setStatusRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.userStatusResponse'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: 'FORBIDDEN: role tidak diizinkan'
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "404":
+          description: USER_NOT_FOUND
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "422":
+          description: ADMIN_ACCOUNT_PROTECTED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Aktifkan / nonaktifkan akun
+      tags:
+      - Admin
+  /admin/webhooks:
+    get:
+      description: Payload tidak disertakan.
+      parameters:
+      - description: Filter status
+        enum:
+        - pending
+        - retrying
+        - delivered
+        - failed
+        in: query
+        name: status
+        type: string
+      - description: Filter merchant (UUID)
+        format: uuid
+        in: query
+        name: merchant_id
+        type: string
+      - description: 1–100, default 20
+        in: query
+        name: limit
+        type: integer
+      - description: next_cursor halaman sebelumnya (opaque)
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/http.adminWebhookResponse'
+                  type: array
+                meta:
+                  $ref: '#/definitions/http.cursorMeta'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: 'FORBIDDEN: role tidak diizinkan'
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Status pengiriman webhook
+      tags:
+      - Admin
+  /admin/webhooks/{id}/retry:
+    post:
+      description: 'Hanya status `failed`: dijadwalkan ulang sekarang (satu percobaan
+        tambahan lewat worker).'
+      parameters:
+      - description: ID webhook (UUID)
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.adminWebhookResponse'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: 'FORBIDDEN: role tidak diizinkan'
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "409":
+          description: WEBHOOK_NOT_RETRYABLE
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Kirim ulang webhook gagal
+      tags:
+      - Admin
+  /auth/login:
+    post:
+      consumes:
+      - application/json
+      description: Access token di body; refresh token di cookie httpOnly `paysim_refresh`.
+        Rate limit per IP dan per email (hanya percobaan gagal).
+      parameters:
+      - description: Kredensial
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/http.loginRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/http.sessionResponse'
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: INVALID_CREDENTIALS
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: ACCOUNT_INACTIVE
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "503":
+          description: SERVICE_UNAVAILABLE (server sibuk / store idempotency mati)
+          headers:
+            Retry-After:
+              description: Detik
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      summary: Login
+      tags:
+      - Auth
+  /auth/logout:
+    post:
+      description: Mencabut sesi dari cookie refresh; idempoten, tanpa access token.
+      responses:
+        "204":
+          description: No Content
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      summary: Logout perangkat ini
+      tags:
+      - Auth
+  /auth/logout-all:
+    post:
+      description: Access token yang sudah terbit tetap berlaku ≤ 15 menit.
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Logout semua perangkat
+      tags:
+      - Auth
+  /auth/me:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/http.userResponse'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: ACCOUNT_INACTIVE
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Akun pemilik access token
+      tags:
+      - Auth
+  /auth/refresh:
+    post:
+      description: Membaca cookie `paysim_refresh` dan menggantinya. Token lama yang
+        dipakai ulang mencabut seluruh sesi (family). Jangan dipanggil serentak dari
+        beberapa tab.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/http.sessionResponse'
+        "401":
+          description: TOKEN_INVALID / TOKEN_EXPIRED / TOKEN_REUSED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: ACCOUNT_INACTIVE
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      summary: Rotasi refresh token
+      tags:
+      - Auth
+  /auth/register:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Password 8–128 karakter, minimal satu huruf & satu angka
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/http.registerUserRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/http.userResponse'
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "409":
+          description: EMAIL_ALREADY_EXISTS
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      summary: Registrasi user (wallet dibuat otomatis)
+      tags:
+      - Auth
+  /auth/register/merchant:
+    post:
+      consumes:
+      - application/json
+      description: '`api_key` & `webhook_secret` hanya tampil SEKALI di response ini
+        (`Cache-Control: no-store`).'
+      parameters:
+      - description: Data merchant
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/http.registerMerchantRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/http.registerMerchantResponse'
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "409":
+          description: EMAIL_ALREADY_EXISTS
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      summary: Registrasi merchant
+      tags:
+      - Auth
+  /config:
+    get:
+      description: 'Publik, tanpa DB, `Cache-Control: public, max-age=60`.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.configResponse'
+              type: object
+      summary: Fitur opsional yang menyala
+      tags:
+      - Config
+  /health/live:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/http.healthResponse'
+      summary: Liveness probe
+      tags:
+      - Health
+  /health/ready:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/http.healthResponse'
+        "503":
+          description: status degraded
+          schema:
+            $ref: '#/definitions/http.healthResponse'
+      summary: Readiness probe (Postgres & Redis)
+      tags:
+      - Health
+  /merchant/api-key/rotate:
+    post:
+      description: Key baru tampil sekali; key lama langsung 401. Hanya lewat dashboard
+        (JWT), bukan API key.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.apiKeyResponse'
+              type: object
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: FORBIDDEN (role) / ACCOUNT_INACTIVE
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Rotasi API key
+      tags:
+      - Merchant
+  /merchant/callback-url:
+    patch:
+      consumes:
+      - application/json
+      description: Berlaku untuk invoice BARU; invoice & event webhook yang sudah
+        ada menyimpan URL-nya sendiri.
+      parameters:
+      - description: URL http(s) absolut
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/http.callbackURLRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.callbackURLResponse'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: FORBIDDEN (role) / ACCOUNT_INACTIVE
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Ubah callback URL default
+      tags:
+      - Merchant
+  /merchant/payments:
+    get:
+      description: Terbaru dulu; `webhook` = event terakhir invoice (null bila belum
+        ada).
+      parameters:
+      - description: 1–100, default 20
+        in: query
+        name: limit
+        type: integer
+      - description: next_cursor halaman sebelumnya (opaque)
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/http.merchantPaymentResponse'
+                  type: array
+                meta:
+                  $ref: '#/definitions/http.cursorMeta'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: 'FORBIDDEN: role tidak diizinkan'
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Daftar invoice merchant
+      tags:
+      - Merchant
+    post:
+      consumes:
+      - application/json
+      description: Sama dengan `POST /payments`, diautentikasi JWT merchant.
+      parameters:
+      - description: UUID unik per aksi; pakai ulang saat retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Invoice
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/http.createPaymentRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          headers:
+            Idempotent-Replayed:
+              description: true bila response diputar ulang dari key yang sama
+              type: string
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.paymentResponse'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: FORBIDDEN (role) / ACCOUNT_INACTIVE
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "409":
+          description: IDEMPOTENCY_IN_PROGRESS
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "422":
+          description: IDEMPOTENCY_KEY_REUSED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "503":
+          description: SERVICE_UNAVAILABLE (server sibuk / store idempotency mati)
+          headers:
+            Retry-After:
+              description: Detik
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Buat payment request (dashboard)
+      tags:
+      - Merchant
+  /merchant/payments/{id}/refund:
+    post:
+      consumes:
+      - application/json
+      description: Sama dengan `POST /payments/{id}/refund`, diautentikasi JWT merchant.
+      parameters:
+      - description: UUID unik per aksi; pakai ulang saat retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: ID payment request (UUID)
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Alasan (opsional)
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/http.createRefundRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          headers:
+            Idempotent-Replayed:
+              description: true bila response diputar ulang dari key yang sama
+              type: string
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.refundResponse'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: FORBIDDEN (role) / ACCOUNT_INACTIVE
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "404":
+          description: PAYMENT_NOT_FOUND
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "409":
+          description: PAYMENT_ALREADY_REFUNDED / IDEMPOTENCY_IN_PROGRESS
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "422":
+          description: PAYMENT_NOT_REFUNDABLE / IDEMPOTENCY_KEY_REUSED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "503":
+          description: SERVICE_UNAVAILABLE (server sibuk / store idempotency mati)
+          headers:
+            Retry-After:
+              description: Detik
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Refund penuh (dashboard)
+      tags:
+      - Merchant
+  /merchant/profile:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.merchantProfileResponse'
+              type: object
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: 'FORBIDDEN: role tidak diizinkan'
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Profil & saldo merchant
+      tags:
+      - Merchant
+  /merchant/refunds:
+    get:
+      description: Termasuk refund gagal, terbaru dulu.
+      parameters:
+      - description: Filter status
+        enum:
+        - succeeded
+        - failed
+        in: query
+        name: status
+        type: string
+      - description: 1–100, default 20
+        in: query
+        name: limit
+        type: integer
+      - description: next_cursor halaman sebelumnya (opaque)
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/http.refundListItemResponse'
+                  type: array
+                meta:
+                  $ref: '#/definitions/http.cursorMeta'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: 'FORBIDDEN: role tidak diizinkan'
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Riwayat refund merchant
+      tags:
+      - Merchant
+  /merchant/webhook-secret/rotate:
+    post:
+      description: Secret baru tampil sekali; secret lama langsung tidak berlaku.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.webhookSecretResponse'
+              type: object
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: FORBIDDEN (role) / ACCOUNT_INACTIVE
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Rotasi secret webhook
+      tags:
+      - Merchant
+  /payments:
+    post:
+      consumes:
+      - application/json
+      description: Server-to-server dengan API key. `checkout_url` = halaman bayar
+        untuk pelanggan. Kuota rate limit & scope Idempotency-Key dibagi dengan `POST
+        /merchant/payments`.
+      parameters:
+      - description: UUID unik per aksi; pakai ulang saat retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Invoice
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/http.createPaymentRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          headers:
+            Idempotent-Replayed:
+              description: true bila response diputar ulang dari key yang sama
+              type: string
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.paymentResponse'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: 'UNAUTHORIZED: API key tidak valid'
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: ACCOUNT_INACTIVE
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "409":
+          description: IDEMPOTENCY_IN_PROGRESS
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "422":
+          description: IDEMPOTENCY_KEY_REUSED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "503":
+          description: SERVICE_UNAVAILABLE (server sibuk / store idempotency mati)
+          headers:
+            Retry-After:
+              description: Detik
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - MerchantAPIKey: []
+      summary: Buat payment request (Payment API)
+      tags:
+      - Payment API
+  /payments/{id}:
+    get:
+      description: 'Status efektif: pending yang lewat batas = expired.'
+      parameters:
+      - description: ID payment request (UUID)
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.checkoutViewResponse'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: 'FORBIDDEN: role tidak diizinkan'
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "404":
+          description: PAYMENT_NOT_FOUND
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Invoice untuk halaman bayar
+      tags:
+      - Checkout
+  /payments/{id}/pay:
+    post:
+      description: Tanpa body. Invoice yang sudah dibayar user yang sama dijawab 201
+        dengan hasil yang sama walau key berbeda.
+      parameters:
+      - description: UUID unik per aksi; pakai ulang saat retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: ID payment request (UUID)
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          headers:
+            Idempotent-Replayed:
+              description: true bila response diputar ulang dari key yang sama
+              type: string
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.checkoutResponse'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: FORBIDDEN (role) / ACCOUNT_INACTIVE
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "404":
+          description: PAYMENT_NOT_FOUND
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "409":
+          description: PAYMENT_ALREADY_PAID / IDEMPOTENCY_IN_PROGRESS
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "422":
+          description: PAYMENT_EXPIRED / INSUFFICIENT_BALANCE / MERCHANT_INACTIVE
+            / BALANCE_LIMIT_EXCEEDED / IDEMPOTENCY_KEY_REUSED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "503":
+          description: SERVICE_UNAVAILABLE (server sibuk / store idempotency mati)
+          headers:
+            Retry-After:
+              description: Detik
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Bayar invoice dengan saldo wallet
+      tags:
+      - Checkout
+  /payments/{id}/refund:
+    post:
+      consumes:
+      - application/json
+      description: 'Sinkron. 201 untuk setiap refund yang TERCATAT, termasuk `status:
+        failed` (lihat `failure_code`). Prasyarat gagal → 4xx tanpa refund. Invoice
+        merchant lain = 404.'
+      parameters:
+      - description: UUID unik per aksi; pakai ulang saat retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: ID payment request (UUID)
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Alasan (opsional)
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/http.createRefundRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          headers:
+            Idempotent-Replayed:
+              description: true bila response diputar ulang dari key yang sama
+              type: string
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.refundResponse'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: 'UNAUTHORIZED: API key tidak valid'
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: ACCOUNT_INACTIVE
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "404":
+          description: PAYMENT_NOT_FOUND
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "409":
+          description: PAYMENT_ALREADY_REFUNDED / IDEMPOTENCY_IN_PROGRESS
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "422":
+          description: PAYMENT_NOT_REFUNDABLE / IDEMPOTENCY_KEY_REUSED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "503":
+          description: SERVICE_UNAVAILABLE (server sibuk / store idempotency mati)
+          headers:
+            Retry-After:
+              description: Detik
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - MerchantAPIKey: []
+      summary: Refund penuh (Payment API)
+      tags:
+      - Payment API
+  /wallet/balance:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.balanceResponse'
+              type: object
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: 'FORBIDDEN: role tidak diizinkan'
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Saldo wallet
+      tags:
+      - Wallet
+  /wallet/topup:
+    post:
+      consumes:
+      - application/json
+      description: 'Rupiah utuh, Rp10.000–Rp10.000.000. Saldo BELUM bertambah: arahkan
+        user ke `redirect_url`, saldo di-credit setelah webhook Midtrans terverifikasi.
+        Pantau lewat `GET /wallet/topups/{id}`.'
+      parameters:
+      - description: Nominal
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/http.topupRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.topupResponse'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: FORBIDDEN (role) / ACCOUNT_INACTIVE
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "502":
+          description: PAYMENT_GATEWAY_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Buat top-up via Midtrans Snap
+      tags:
+      - Wallet
+  /wallet/topup/simulated:
+    post:
+      consumes:
+      - application/json
+      description: Saldo langsung bertambah TANPA pembayaran. Hanya ada bila `ENABLE_SIMULATED_TOPUP=true`
+        (cek `GET /config`), selain itu 404.
+      parameters:
+      - description: UUID unik per aksi; pakai ulang saat retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Nominal
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/http.topupRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          headers:
+            Idempotent-Replayed:
+              description: true bila response diputar ulang dari key yang sama
+              type: string
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.topupStatusResponse'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: FORBIDDEN (role) / ACCOUNT_INACTIVE
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "409":
+          description: IDEMPOTENCY_IN_PROGRESS
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "422":
+          description: BALANCE_LIMIT_EXCEEDED / IDEMPOTENCY_KEY_REUSED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "503":
+          description: SERVICE_UNAVAILABLE (server sibuk / store idempotency mati)
+          headers:
+            Retry-After:
+              description: Detik
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Top-up simulasi instan (demo)
+      tags:
+      - Wallet
+  /wallet/topups/{id}:
+    get:
+      description: Top-up milik user lain = 404 (body identik).
+      parameters:
+      - description: ID top-up (UUID)
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.topupStatusResponse'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: 'FORBIDDEN: role tidak diizinkan'
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "404":
+          description: TOPUP_NOT_FOUND
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Status top-up
+      tags:
+      - Wallet
+  /wallet/transactions:
+    get:
+      description: Terbaru dulu, keyset pagination.
+      parameters:
+      - description: 1–100, default 20
+        in: query
+        name: limit
+        type: integer
+      - description: next_cursor halaman sebelumnya (opaque)
+        in: query
+        name: cursor
+        type: string
+      - collectionFormat: multi
+        description: Tipe ledger (boleh berulang = OR)
+        in: query
+        items:
+          enum:
+          - topup
+          - topup_simulated
+          - transfer_in
+          - transfer_out
+          - payment_out
+          - refund_in
+          type: string
+        name: type
+        type: array
+      - description: RFC3339 dengan offset, inklusif
+        format: date-time
+        in: query
+        name: from
+        type: string
+      - description: RFC3339 dengan offset, eksklusif
+        format: date-time
+        in: query
+        name: to
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/http.transactionResponse'
+                  type: array
+                meta:
+                  $ref: '#/definitions/http.cursorMeta'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: 'FORBIDDEN: role tidak diizinkan'
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Riwayat transaksi wallet
+      tags:
+      - Wallet
+  /wallet/transfer:
+    post:
+      consumes:
+      - application/json
+      description: Tujuan dan tujuan nonaktif sengaja satu kode `RECIPIENT_NOT_FOUND`
+        (anti-enumerasi). Saldo penerima tidak pernah dikembalikan.
+      parameters:
+      - description: UUID unik per aksi; pakai ulang saat retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Tujuan & nominal
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/http.transferRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          headers:
+            Idempotent-Replayed:
+              description: true bila response diputar ulang dari key yang sama
+              type: string
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.DataEnvelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/http.transferResponse'
+              type: object
+        "400":
+          description: VALIDATION_ERROR / BAD_REQUEST
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: UNAUTHORIZED / ACCESS_TOKEN_EXPIRED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "403":
+          description: FORBIDDEN (role) / ACCOUNT_INACTIVE
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "404":
+          description: RECIPIENT_NOT_FOUND
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "409":
+          description: IDEMPOTENCY_IN_PROGRESS
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "422":
+          description: INSUFFICIENT_BALANCE / SELF_TRANSFER / BALANCE_LIMIT_EXCEEDED
+            / IDEMPOTENCY_KEY_REUSED
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "429":
+          description: RATE_LIMITED
+          headers:
+            Retry-After:
+              description: Detik sampai jatah pulih
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "503":
+          description: SERVICE_UNAVAILABLE (server sibuk / store idempotency mati)
+          headers:
+            Retry-After:
+              description: Detik
+              type: integer
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Transfer P2P ke wallet lain
+      tags:
+      - Wallet
+  /webhooks/midtrans:
+    post:
+      consumes:
+      - application/json
+      description: Diautentikasi `signature_key` (SHA512) di payload, bukan token.
+        2xx untuk semua hasil yang tidak berubah bila diulang (termasuk duplikat &
+        anomali yang dicatat untuk rekonsiliasi).
+      parameters:
+      - description: Payload notifikasi Midtrans
+        in: body
+        name: body
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/http.webhookAckResponse'
+        "400":
+          description: 'BAD_REQUEST: payload tidak valid'
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "401":
+          description: INVALID_SIGNATURE
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "404":
+          description: TOPUP_NOT_FOUND
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/response.ErrorEnvelope'
+      summary: Notifikasi HTTP Midtrans
+      tags:
+      - Webhooks
+securityDefinitions:
+  BearerAuth:
+    description: 'Access token JWT: `Bearer <access_token>`.'
+    in: header
+    name: Authorization
+    type: apiKey
+  MerchantAPIKey:
+    description: 'API key merchant: `Bearer psk_…`.'
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"
+tags:
+- description: Registrasi, login, rotasi refresh token (cookie), logout.
+  name: Auth
+- description: 'Role user: saldo, top-up (Midtrans / simulasi), transfer P2P, riwayat.'
+  name: Wallet
+- description: 'Role user: halaman bayar invoice (`checkout_url`) dan bayar dengan
+    saldo.'
+  name: Checkout
+- description: 'Server-to-server merchant (API key): buat invoice & refund.'
+  name: Payment API
+- description: 'Dashboard merchant (JWT): invoice, refund, saldo, kredensial, callback.'
+  name: Merchant
+- description: 'Panel admin: ledger, webhook, refund, akun.'
+  name: Admin
+- description: Notifikasi masuk dari payment gateway (Midtrans).
+  name: Webhooks
+- description: Fitur opsional yang menyala di deployment ini.
+  name: Config
+- description: Probe orkestrator.
+  name: Health

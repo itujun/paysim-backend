@@ -24,6 +24,10 @@ jobs:
       # karena sqlc diff membandingkan hasil generate dengan isi repo.
       - name: Verify sqlc generated code
         run: go tool sqlc diff
+      # Gagal jika spec OpenAPI (internal/apidocs) tidak sama dengan hasil generate anotasi swag.
+      # Kecocokan anotasi ⇔ router sungguhan dikunci TestAPIDocs_* di job test.
+      - name: Verify OpenAPI spec
+        run: make -s docs-check
       - uses: golangci/golangci-lint-action@v8
         with:
           version: v2.14.0 # samakan dengan GOLANGCI_LINT_VERSION di Makefile

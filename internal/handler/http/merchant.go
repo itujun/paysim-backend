@@ -60,6 +60,19 @@ type webhookSecretResponse struct {
 }
 
 // RotateWebhookSecret godoc: POST /api/merchant/webhook-secret/rotate — secret baru, tampil sekali.
+//
+//	@Summary		Rotasi secret webhook
+//	@Description	Secret baru tampil sekali; secret lama langsung tidak berlaku.
+//	@Tags			Merchant
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Success		200	{object}	response.DataEnvelope{data=webhookSecretResponse}
+//	@Failure		401	{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403	{object}	response.ErrorEnvelope	"FORBIDDEN (role) / ACCOUNT_INACTIVE"
+//	@Failure		429	{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429	{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		500	{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/merchant/webhook-secret/rotate [post]
 func (h *MerchantHandler) RotateWebhookSecret(c *gin.Context) {
 	p, ok := merchantPrincipal(c, "MerchantHandler.RotateWebhookSecret")
 	if !ok {
@@ -79,6 +92,19 @@ type apiKeyResponse struct {
 
 // RotateAPIKey godoc: POST /api/merchant/api-key/rotate — API key baru, tampil sekali; key lama
 // langsung ditolak Payment API. Hanya lewat dashboard (JWT), bukan API key.
+//
+//	@Summary		Rotasi API key
+//	@Description	Key baru tampil sekali; key lama langsung 401. Hanya lewat dashboard (JWT), bukan API key.
+//	@Tags			Merchant
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Success		200	{object}	response.DataEnvelope{data=apiKeyResponse}
+//	@Failure		401	{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403	{object}	response.ErrorEnvelope	"FORBIDDEN (role) / ACCOUNT_INACTIVE"
+//	@Failure		429	{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429	{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		500	{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/merchant/api-key/rotate [post]
 func (h *MerchantHandler) RotateAPIKey(c *gin.Context) {
 	p, ok := merchantPrincipal(c, "MerchantHandler.RotateAPIKey")
 	if !ok {
@@ -102,6 +128,22 @@ type callbackURLResponse struct {
 
 // UpdateCallbackURL godoc: PATCH /api/merchant/callback-url { callback_url } — callback default
 // untuk invoice baru (invoice & webhook yang sudah ada tidak berubah).
+//
+//	@Summary		Ubah callback URL default
+//	@Description	Berlaku untuk invoice BARU; invoice & event webhook yang sudah ada menyimpan URL-nya sendiri.
+//	@Tags			Merchant
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			body	body		callbackURLRequest	true	"URL http(s) absolut"
+//	@Success		200		{object}	response.DataEnvelope{data=callbackURLResponse}
+//	@Failure		400		{object}	response.ErrorEnvelope	"VALIDATION_ERROR / BAD_REQUEST"
+//	@Failure		401		{object}	response.ErrorEnvelope	"UNAUTHORIZED / ACCESS_TOKEN_EXPIRED"
+//	@Failure		403		{object}	response.ErrorEnvelope	"FORBIDDEN (role) / ACCOUNT_INACTIVE"
+//	@Failure		429		{object}	response.ErrorEnvelope	"RATE_LIMITED"
+//	@Header			429		{integer}	Retry-After				"Detik sampai jatah pulih"
+//	@Failure		500		{object}	response.ErrorEnvelope	"INTERNAL_ERROR"
+//	@Router			/merchant/callback-url [patch]
 func (h *MerchantHandler) UpdateCallbackURL(c *gin.Context) {
 	p, ok := merchantPrincipal(c, "MerchantHandler.UpdateCallbackURL")
 	if !ok {
