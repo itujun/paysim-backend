@@ -35,10 +35,14 @@ func setRequired(t *testing.T) {
 	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
 	t.Setenv("MIDTRANS_SERVER_KEY", "SB-Mid-server-test")
 	t.Setenv("WEBHOOK_SECRET_KEY", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=") // byte 0..31
+	// Opsional, tetapi kosong memicu WARN (TestWarnings_MidtransNotificationURLEmpty) — diisi
+	// agar test lain hanya melihat warning yang sedang diujinya.
+	t.Setenv("MIDTRANS_NOTIFICATION_URL", "https://paysim.test/api/webhooks/midtrans")
 }
 
 func TestLoad_Defaults(t *testing.T) {
 	setRequired(t)
+	t.Setenv("MIDTRANS_NOTIFICATION_URL", "") // nilai default sungguhan
 
 	cfg, err := Load()
 	if err != nil {
@@ -53,8 +57,9 @@ func TestLoad_Defaults(t *testing.T) {
 	if cfg.HTTP.RequestTimeout != 10*time.Second {
 		t.Errorf("default request timeout = %v", cfg.HTTP.RequestTimeout)
 	}
-	if cfg.Features.SimulatedTopup || cfg.Features.APIDocs || len(cfg.Warnings()) != 0 {
-		t.Errorf("fitur opsional (top-up simulasi, API docs) harus mati secara default: %+v warnings=%v", cfg.Features, cfg.Warnings())
+	// Satu-satunya WARN default: notification URL Midtrans belum diisi.
+	if w := cfg.Warnings(); cfg.Features.SimulatedTopup || cfg.Features.APIDocs || len(w) != 1 || !strings.Contains(w[0], "MIDTRANS_NOTIFICATION_URL") {
+		t.Errorf("fitur opsional (top-up simulasi, API docs) harus mati secara default: %+v warnings=%v", cfg.Features, w)
 	}
 	if i := cfg.Idempotency; i.ProcessingTTL != 60*time.Second || i.CompletedTTL != 24*time.Hour {
 		t.Errorf("default idempotency tidak sesuai: %+v", i)
@@ -280,6 +285,22 @@ func TestWarnings_WebhookPrivateTargetsInProduction(t *testing.T) {
 	}
 	if w := cfg.Warnings(); len(w) != 1 || !strings.Contains(w[0], "WEBHOOK_ALLOW_PRIVATE_TARGETS") {
 		t.Errorf("Warnings = %v", w)
+	}
+}
+
+func TestWarnings_MidtransNotificationURLEmpty(t *testing.T) {
+	for _, appEnv := range []string{EnvDevelopment, EnvProduction} {
+		setRequired(t)
+		t.Setenv("APP_ENV", appEnv)
+		t.Setenv("TRUSTED_PROXIES", "172.18.0.0/16")
+		t.Setenv("MIDTRANS_NOTIFICATION_URL", "")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := cfg.Warnings(); len(w) != 1 || !strings.Contains(w[0], "MIDTRANS_NOTIFICATION_URL") || !strings.Contains(w[0], "/api/webhooks/midtrans") {
+			t.Errorf("%s: Warnings = %v; want satu WARN notification URL kosong", appEnv, w)
+		}
 	}
 }
 

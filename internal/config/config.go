@@ -245,6 +245,13 @@ func (c *Config) Warnings() []string {
 	if c.Webhook.AllowPrivateTargets && c.App.IsProduction() {
 		w = append(w, "WEBHOOK_ALLOW_PRIVATE_TARGETS=true di APP_ENV=production: proteksi SSRF webhook mati")
 	}
+	// Semua env: tanpa override, tujuan notifikasi = setelan dashboard Midtrans yang tidak
+	// ter-versi (mis. sisa proyek lain / tunnel yang sudah mati) → top-up sukses di Midtrans
+	// tetapi tertahan pending di PaySim tanpa kredit, dan kesalahannya hanya terlihat di email Midtrans.
+	if c.Midtrans.NotificationURL == "" {
+		w = append(w, "MIDTRANS_NOTIFICATION_URL kosong: notifikasi top-up dikirim ke Notification URL di dashboard Midtrans "+
+			"(wajib https://<host>/api/webhooks/midtrans) — bila salah atau tunnel mati, top-up tertahan pending tanpa kredit")
+	}
 	return w
 }
 
