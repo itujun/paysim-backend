@@ -150,8 +150,11 @@ jobs:
           sbom: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Attestation hanya tersedia untuk repo publik (atau GitHub Enterprise Cloud); di repo pribadi
+      # milik user API-nya menolak dan job gagal walau image sudah ter-push. Dilewati sampai repo
+      # dibuat publik — tanpa ubah workflow, step ini aktif sendiri.
       - name: Attestation provenance
-        if: env.PUSH == 'true'
+        if: env.PUSH == 'true' && !github.event.repository.private
         uses: actions/attest-build-provenance@v4
         with:
           subject-name: ${{ env.IMAGE }}
@@ -166,4 +169,7 @@ jobs:
             echo "$IMAGE:sha-$GITHUB_SHA"
             echo "digest ${{ steps.push.outputs.digest }}"
             echo '```'
+            if [ "${{ github.event.repository.private }}" = "true" ]; then
+              echo "Attestation provenance dilewati: repo pribadi (fitur hanya untuk repo publik)."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
